@@ -2,22 +2,23 @@
 
 #include <string>
 
-namespace Sao
-{
-    class Core
-    {
-    public:
-        static bool Initialize();
-        static void Shutdown();
+namespace Sao {
 
-        static bool IsInitialized();
+class Core {
+public:
+    Core() = default;
+    ~Core();
 
-        static const std::string& GetVersion();
-        static const std::string& GetName();
+    Core(const Core&) = delete;
+    Core& operator=(const Core&) = delete;
 
-    private:
-        static bool initialized;
-        static std::string version;
-        static std::string name;
-    };
+    bool initialize();
+    void shutdown();
+
+    bool isInitialized() const;
+
+private:
+    bool initialized = false;
+};
+
 }
