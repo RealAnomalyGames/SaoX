@@ -37,9 +37,14 @@ FetchContent_MakeAvailable(miniz)
 add_executable(sao1x
     src/main.cpp
     src/core/core.cpp
+
     src/project/project_config.cpp
     src/project/project_loader.cpp
     src/project/project_validator.cpp
+
+    src/script/lexer.cpp
+    src/script/parser.cpp
+    src/script/runtime.cpp
 )
 
 target_include_directories(sao1x PRIVATE
