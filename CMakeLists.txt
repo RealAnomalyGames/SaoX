@@ -32,22 +32,7 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 
-FetchContent_GetProperties(miniz)
-
-if(NOT miniz_POPULATED)
-    FetchContent_Populate(miniz)
-endif()
-
-add_library(sao_miniz STATIC
-    ${miniz_SOURCE_DIR}/miniz.c
-    ${miniz_SOURCE_DIR}/miniz_tdef.c
-    ${miniz_SOURCE_DIR}/miniz_tinfl.c
-    ${miniz_SOURCE_DIR}/miniz_zip.c
-)
-
-target_include_directories(sao_miniz PUBLIC
-    ${miniz_SOURCE_DIR}
-)
+FetchContent_MakeAvailable(miniz)
 
 add_executable(sao1x
     src/main.cpp
@@ -61,7 +46,7 @@ target_include_directories(sao1x PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-target_link_libraries(sao1x PRIVATE sao_miniz)
+target_link_libraries(sao1x PRIVATE miniz)
 
 target_compile_definitions(sao1x PRIVATE
     WIN32_LEAN_AND_MEAN
@@ -84,6 +69,5 @@ set_target_properties(sao1x PROPERTIES
 
 add_custom_command(TARGET sao1x POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${miniz_SOURCE_DIR}/LICENSE"
         "$<TARGET_FILE_DIR:sao1x>/THIRD_PARTY_LICENSES-miniz.txt"
 )
