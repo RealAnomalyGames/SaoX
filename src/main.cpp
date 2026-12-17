@@ -1,8 +1,8 @@
-
 #include "sao/core.hpp"
 #include "sao/version.hpp"
 
 #include "sao/project/project_loader.hpp"
+#include "sao/script/runtime.hpp"
 
 #include <iostream>
 #include <string>
@@ -29,25 +29,19 @@ int main(int argc, char* argv[]) {
 
     Sao::ProjectLoader loader;
     Sao::Project project;
-    std::vector<std::string> errors;
+    std::vector<std::string> projectErrors;
 
     std::cout << "Loading project...\n";
 
-    if (!loader.load(argv[1], project, errors)) {
+    if (!loader.load(argv[1], project, projectErrors)) {
         std::cerr << "Project loading failed:\n";
 
-        for (const auto& error : errors) {
+        for (const auto& error : projectErrors) {
             std::cerr << "  - " << error << '\n';
         }
 
         framework.shutdown();
         return 1;
-    }
-
-    size_t objectScriptCount = 0;
-
-    for (const auto& scene : project.scenes) {
-        objectScriptCount += scene.objectScripts.size();
     }
 
     std::cout << "\nProject loaded successfully!\n";
@@ -63,18 +57,52 @@ int main(int argc, char* argv[]) {
     std::cout << "Entry scene: " << project.entryScene << '\n';
 
     std::cout << "Scenes: " << project.scenes.size() << '\n';
+
+    std::size_t objectScriptCount = 0;
+
+    for (const auto& scene : project.scenes) {
+        objectScriptCount += scene.objectScripts.size();
+    }
+
     std::cout << "Object scripts: " << objectScriptCount << '\n';
     std::cout << "Assets: " << project.assets.size() << '\n';
 
-    std::cout << "\nRegistered scenes:\n";
+    const Sao::Scene* entryScene = nullptr;
 
     for (const auto& scene : project.scenes) {
-        std::cout << "  - " << scene.name
-                  << " (" << scene.objectScripts.size()
-                  << " object scripts)\n";
+        if (scene.name == project.entryScene) {
+            entryScene = &scene;
+            break;
+        }
     }
 
-    std::cout << "\nProject system initialized successfully.\n";
+    if (entryScene == nullptr) {
+        std::cerr << "Entry scene was not found.\n";
+        framework.shutdown();
+        return 1;
+    }
+
+    std::cout << "\nExecuting scene: "
+              << entryScene->name << '\n';
+
+    Sao::ScriptEngine scriptEngine;
+    std::vector<Sao::ScriptError> scriptErrors;
+
+    if (!scriptEngine.executeFile(
+        entryScene->mainScript,
+        scriptErrors
+    )) {
+        std::cerr << "\nSXScript execution failed:\n";
+
+        for (const auto& error : scriptErrors) {
+            std::cerr << "  " << error.toString() << '\n';
+        }
+
+        framework.shutdown();
+        return 1;
+    }
+
+    std::cout << "\nSXScript execution completed successfully.\n";
 
     framework.shutdown();
 
