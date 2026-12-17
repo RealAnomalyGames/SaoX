@@ -42,8 +42,6 @@ add_executable(sao1x
     src/project/project_loader.cpp
     src/project/project_validator.cpp
 
-    src/script/lexer.cpp
-    src/script/parser.cpp
     src/script/runtime.cpp
 )
 
