@@ -1241,10 +1241,26 @@ public:
                     execute(statement, globals);
             }
 
-            auto main = functions.find("main");
+           auto main = functions.find("main");
 
-            if (main == functions.end())
-                throw std::runtime_error("No main() function was found.");
+            if (main == functions.end()) {
+                std::string registered;
+
+                for (const auto& function : functions) {
+                    if (!registered.empty())
+                        registered += ", ";
+
+                    registered += function.first;
+                }
+
+                if (registered.empty())
+                    registered = "(none)";
+
+                throw std::runtime_error(
+                    "No main() function was found. Registered functions: " +
+                    registered
+                );
+            }
 
             if (!main->second.parameters.empty())
                 throw std::runtime_error("main() cannot have parameters.");
