@@ -84,17 +84,17 @@ public:
                     break;
 
                 case '=':
-                    add(tokens,
-                        match('=') ? TokenType::EqualEqual : TokenType::Equal,
-                        matchText,
-                        start);
+                    if (match('='))
+                        add(tokens, TokenType::EqualEqual, "==", start);
+                    else
+                        add(tokens, TokenType::Equal, "=", start);
                     break;
 
                 case '!':
-                    add(tokens,
-                        match('=') ? TokenType::BangEqual : TokenType::Bang,
-                        matchText,
-                        start);
+                    if (match('='))
+                        add(tokens, TokenType::BangEqual, "!=", start);
+                    else
+                        add(tokens, TokenType::Bang, "!", start);
                     break;
 
                 case '>':
@@ -852,14 +852,26 @@ private:
         while (match(TokenType::Greater) ||
                match(TokenType::GreaterEqual) ||
                match(TokenType::Less) ||
-               match(TokenType::LessEqual)) {
-            Token op = previous();
+               match(TokenType::LessEqual) ||
+               checkWord("contain")) {
+
+            Token op;
+    
+            if (checkWord("contain")) {
+                op = token();
+                ++current;
+            } else {
+                op = previous();
+            }
+
             expr = binary(expr, op, term());
+
+            if (!expr)
+                return nullptr;
         }
 
         return expr;
     }
-
     ExprPtr term() {
         auto expr = factor();
 
@@ -1199,10 +1211,15 @@ public:
     ) : errors(errors),
         globals(std::make_shared<Environment>()),
         persistent(persistent),
-        random(std::random_device{}()) {}
+        random(std::random_device{}()) {
+
+        for (const auto& item : persistent)
+            globals->define(item.first, item.second);
+    }
 
     bool run(const Program& program) {
         try {
+            // Register every function before executing any script code.
             for (const auto& statement : program.statements) {
                 if (statement->kind == Stmt::Kind::Function) {
                     if (functions.count(statement->name))
@@ -1216,6 +1233,12 @@ public:
                         statement->statements
                     };
                 }
+            }
+
+            // Execute top-level declarations after registering functions.
+            for (const auto& statement : program.statements) {
+                if (statement->kind != Stmt::Kind::Function)
+                    execute(statement, globals);
             }
 
             auto main = functions.find("main");
@@ -1314,10 +1337,17 @@ private:
                 Value value = evaluate(expr->right, env);
 
                 if (expr->left->kind == Expr::Kind::Variable) {
-                    if (!env->assign(expr->left->text, value))
+                    const std::string& name = expr->left->text;
+
+                    if (!env->assign(name, value))
                         throw std::runtime_error(
-                            "Undefined variable '" + expr->left->text + "'."
+                            "Undefined variable '" + name + "'."
                         );
+
+                    auto stored = persistent.find(name);
+
+                    if (stored != persistent.end())
+                        stored->second = value;
 
                     return value;
                 }
@@ -1591,6 +1621,44 @@ private:
         const std::string& name,
         const std::vector<Value>& args
     ) {
+        if (name == "random") {
+            requireArgs(name, args, 2);
+
+            int minimum = static_cast<int>(numberValue(args[0]));
+            int maximum = static_cast<int>(numberValue(args[1]));
+
+            if (minimum > maximum)
+                throw std::runtime_error(
+                    "math.random minimum cannot exceed maximum."
+                );
+    
+            std::uniform_int_distribution<int> distribution(
+                minimum,
+                maximum
+            );
+
+            return Value(static_cast<double>(distribution(random)));
+        }
+
+        if (name == "randomFloat") {
+            requireArgs(name, args, 2);
+
+            double minimum = numberValue(args[0]);
+            double maximum = numberValue(args[1]);
+
+            if (minimum > maximum)
+                throw std::runtime_error(
+                    "math.randomFloat minimum cannot exceed maximum."
+                );
+
+            std::uniform_real_distribution<double> distribution(
+                minimum,
+                maximum
+            );
+
+            return Value(distribution(random));
+        }
+
         requireArgs(name, args, 1);
 
         double x = numberValue(args[0]);
@@ -1610,7 +1678,9 @@ private:
         if (name == "log") return Value(std::log10(x));
         if (name == "e") return Value(std::exp(x));
 
-        throw std::runtime_error("Unknown mathematical function '" + name + "'.");
+        throw std::runtime_error(
+            "Unknown mathematical function '" + name + "'."
+        );
     }
 
     Value callFunction(
