@@ -81,3 +81,9 @@ endif()
 set_target_properties(sao1x PROPERTIES
     OUTPUT_NAME "sao1x"
 )
+
+add_custom_command(TARGET sao1x POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${miniz_SOURCE_DIR}/LICENSE"
+        "$<TARGET_FILE_DIR:sao1x>/THIRD_PARTY_LICENSES-miniz.txt"
+)
