@@ -1,0 +1,8 @@
+#pragma once
+
+#define SAO_VERSION_MAJOR 1
+#define SAO_VERSION_MINOR 0
+#define SAO_VERSION_PATCH 0
+
+#define SAO_VERSION_STRING "1.0.0"
+#define SAO_FRAMEWORK_NAME "Sao-1X"
