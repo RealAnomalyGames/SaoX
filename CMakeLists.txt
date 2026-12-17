@@ -1,4 +1,3 @@
-
 cmake_minimum_required(VERSION 3.20)
 
 project(Sao1X
@@ -19,36 +18,34 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Sao-1X requires a 64-bit build.")
 endif()
 
+set(CMAKE_MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)
+
 add_executable(sao1x
     src/main.cpp
-    src/application.cpp
-    src/core.cpp
+    src/core/core.cpp
 )
 
 target_include_directories(sao1x PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 target_compile_definitions(sao1x PRIVATE
-    WINVER=0x0602
-    _WIN32_WINNT=0x0602
-    NOMINMAX
     WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _WIN32_WINNT=0x0602
+    WINVER=0x0602
 )
 
 if(MSVC)
     target_compile_options(sao1x PRIVATE
         /W4
         /permissive-
-    )
-else()
-    target_compile_options(sao1x PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
+        /EHsc
     )
 endif()
 
-install(TARGETS sao1x
-    RUNTIME DESTINATION .
+set_target_properties(sao1x PROPERTIES
+    OUTPUT_NAME "sao1x"
 )
