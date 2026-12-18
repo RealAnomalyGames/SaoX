@@ -1836,12 +1836,27 @@ private:
                 break;
 
             case Stmt::Kind::For: {
-                evaluate(statement->expression, env);
+                auto loopEnv = std::make_shared<Environment>(env);
 
-                while (truthy(evaluate(statement->secondExpression, env))) {
+                const auto& initializer = statement->expression;
+
+                if (!initializer ||
+                    initializer->kind != Expr::Kind::Assign ||
+                    !initializer->left ||
+                    initializer->left->kind != Expr::Kind::Variable) {
+                    throw std::runtime_error("Invalid for loop initializer.");
+                }
+
+                const std::string& variableName = initializer->left->text;
+                Value initialValue = evaluate(initializer->right, loopEnv);
+
+                loopEnv->define(variableName, initialValue);
+
+                while (truthy(evaluate(statement->secondExpression, loopEnv))) {
                     checkLoopLimit();
-                    execute(statement->statements[0], env);
-                    execute(statement->increment, env);
+
+                    execute(statement->statements[0], loopEnv);
+                    execute(statement->increment, loopEnv);
                 }
 
                 break;
