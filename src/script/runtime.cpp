@@ -702,8 +702,13 @@ private:
 
         auto init = std::make_shared<Expr>();
         init->kind = Expr::Kind::Assign;
-        init->text = token().text;
         init->location = token().location;
+
+        init->left = std::make_shared<Expr>();
+        init->left->kind = Expr::Kind::Variable;
+        init->left->text = token().text;
+        init->left->location = token().location;
+
         ++current;
 
         if (!consume(TokenType::Equal, "Expected '=' in for initializer."))
