@@ -823,17 +823,23 @@ private:
         auto expr = logicalAnd();
 
         while (match(TokenType::OrOr)) {
-            expr = binary(expr, previous(), logicalAnd());
+            Token op = previous();
+            auto right = logicalAnd();
+
+            expr = binary(expr, op, right);
         }
 
         return expr;
     }
-
+    
     ExprPtr logicalAnd() {
         auto expr = equality();
 
         while (match(TokenType::AndAnd)) {
-            expr = binary(expr, previous(), equality());
+            Token op = previous();
+            auto right = equality();
+
+            expr = binary(expr, op, right);
         }
 
         return expr;
