@@ -1899,9 +1899,11 @@ bool ScriptEngine::executeFile(
         return false;
     }
 
-    std::vector<Token> tokens;
+    const std::string source = contents.str();
+    const std::string filename = file.string();
 
-    Lexer lexer(contents.str(), file.string());
+    std::vector<Token> tokens;
+    Lexer lexer(source, filename);
 
     if (!lexer.tokenize(tokens, errors))
         return false;
