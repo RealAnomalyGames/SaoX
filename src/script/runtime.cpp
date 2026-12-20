@@ -1278,6 +1278,20 @@ public:
         filename = file;
     }
 
+    bool hasFunction(const std::string& name) const {
+        return functions.find(name) != functions.end();
+    }
+
+    bool invokeFunction(const std::string& name, const std::vector<Value>& args) {
+        try {
+            callFunction(name, args);
+            return true;
+        } catch (const std::exception& e) {
+            errors.push_back({ { filename, 1, 1 }, e.what() });
+            return false;
+        }
+    }
+
 private:
     std::vector<ScriptError>& errors;
     std::shared_ptr<Environment> globals;
@@ -1889,6 +1903,11 @@ private:
 
 struct ScriptEngine::RuntimeData {
     std::unordered_map<std::string, Value> persistent;
+    std::vector<ScriptError> errors;
+    Program program;
+    std::unique_ptr<Interpreter> interpreter;
+    bool loaded = false;
+    bool ran = false;
 };
 
 ScriptEngine::ScriptEngine()
@@ -1896,54 +1915,109 @@ ScriptEngine::ScriptEngine()
 
 ScriptEngine::~ScriptEngine() = default;
 
-bool ScriptEngine::executeFile(
+void ScriptEngine::reset() {
+    runtime->interpreter.reset();
+    runtime->program.statements.clear();
+    runtime->errors.clear();
+    runtime->loaded = false;
+    runtime->ran = false;
+}
+
+bool ScriptEngine::loadFile(
     const std::filesystem::path& file,
     std::vector<ScriptError>& errors
 ) {
-    errors.clear();
-
+    reset();
     std::ifstream input(file, std::ios::binary);
-
     if (!input) {
-        errors.push_back({
-            { file.string(), 1, 1 },
-            "Could not open SXScript file."
-        });
-
+        runtime->errors.push_back({ { file.string(), 1, 1 },
+            "Could not open SXScript file." });
+        errors = runtime->errors;
         return false;
     }
 
     std::ostringstream contents;
     contents << input.rdbuf();
-
     if (input.bad()) {
-        errors.push_back({
-            { file.string(), 1, 1 },
-            "Failed to read SXScript file."
-        });
-
+        runtime->errors.push_back({ { file.string(), 1, 1 },
+            "Failed to read SXScript file." });
+        errors = runtime->errors;
         return false;
     }
 
     const std::string source = contents.str();
     const std::string filename = file.string();
-
     std::vector<Token> tokens;
     Lexer lexer(source, filename);
-
-    if (!lexer.tokenize(tokens, errors))
+    if (!lexer.tokenize(tokens, runtime->errors)) {
+        errors = runtime->errors;
         return false;
+    }
 
-    Program program;
-    Parser parser(tokens, errors);
-
-    if (!parser.parse(program))
+    Parser parser(tokens, runtime->errors);
+    if (!parser.parse(runtime->program)) {
+        errors = runtime->errors;
         return false;
+    }
 
-    Interpreter interpreter(errors, runtime->persistent);
-    interpreter.setFilename(file.string());
-
-    return interpreter.run(program);
+    runtime->interpreter = std::make_unique<Interpreter>(
+        runtime->errors, runtime->persistent);
+    runtime->interpreter->setFilename(filename);
+    runtime->loaded = true;
+    errors.clear();
+    return true;
 }
 
+bool ScriptEngine::run(std::vector<ScriptError>& errors) {
+    if (!runtime->loaded || !runtime->interpreter) {
+        errors = { { { "<runtime>", 1, 1 }, "No SXScript file is loaded." } };
+        return false;
+    }
+    if (runtime->ran) {
+        errors.clear();
+        return true;
+    }
+    const bool ok = runtime->interpreter->run(runtime->program);
+    runtime->ran = ok;
+    errors = runtime->errors;
+    return ok;
 }
+
+bool ScriptEngine::invokeFunction(
+    const std::string& name,
+    const std::vector<ScriptArgument>& arguments,
+    std::vector<ScriptError>& errors
+) {
+    if (!runtime->interpreter || !runtime->ran) {
+        errors = { { { "<runtime>", 1, 1 },
+            "SXScript session has not been started." } };
+        return false;
+    }
+
+    std::vector<Value> values;
+    values.reserve(arguments.size());
+    for (const auto& argument : arguments) {
+        if (std::holds_alternative<std::monostate>(argument)) values.emplace_back();
+        else if (auto value = std::get_if<double>(&argument)) values.emplace_back(*value);
+        else if (auto value = std::get_if<std::string>(&argument)) values.emplace_back(*value);
+        else if (auto value = std::get_if<bool>(&argument)) values.emplace_back(*value);
+    }
+
+    const bool ok = runtime->interpreter->invokeFunction(name, values);
+    errors = runtime->errors;
+    return ok;
+}
+
+bool ScriptEngine::hasFunction(const std::string& name) const {
+    return runtime->interpreter && runtime->interpreter->hasFunction(name);
+}
+
+bool ScriptEngine::executeFile(
+    const std::filesystem::path& file,
+    std::vector<ScriptError>& errors
+) {
+    if (!loadFile(file, errors)) return false;
+    return run(errors);
+}
+
+} // namespace Sao
