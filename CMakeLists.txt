@@ -1,4 +1,3 @@
-
 cmake_minimum_required(VERSION 3.20)
 
 project(Sao1X
@@ -43,6 +42,8 @@ add_executable(sao1x
     src/project/project_validator.cpp
 
     src/script/runtime.cpp
+
+    src/runtime/project_runtime.cpp
 )
 
 target_include_directories(sao1x PRIVATE
