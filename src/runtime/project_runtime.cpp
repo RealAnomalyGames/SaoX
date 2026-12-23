@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <iostream>
 #include <unordered_map>
 #include <utility>
@@ -281,11 +282,17 @@ bool ProjectRuntime::destroyCurrentObject() {
 
 void ProjectRuntime::dispatchKeyPressed(const std::string& key) {
     if (!impl->running) return;
+
+    std::string normalizedKey = key;
+    std::transform(normalizedKey.begin(), normalizedKey.end(), normalizedKey.begin(),
+        [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+
+    const std::string handlerName = "keyPressed@" + normalizedKey;
     std::vector<ScriptError> ignored;
     impl->forEachScript([&](ScriptEngine& script, std::uint64_t id) {
-        if (script.hasFunction("keyPressed")) {
+        if (script.hasFunction(handlerName)) {
             impl->currentObjectId = id;
-            script.invokeFunction("keyPressed", { key }, ignored);
+            script.invokeFunction(handlerName, {}, ignored);
         }
     });
     impl->currentObjectId = 0;
