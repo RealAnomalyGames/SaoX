@@ -42,7 +42,6 @@ add_executable(sao1x
     src/project/project_validator.cpp
 
     src/script/runtime.cpp
-
     src/runtime/project_runtime.cpp
 )
 
