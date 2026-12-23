@@ -343,6 +343,7 @@ struct Stmt {
         While,
         For,
         Repeat,
+        Message,
         Function,
         Return
     };
@@ -530,6 +531,21 @@ private:
 
         if (matchWord("return"))
             return returnStatement();
+
+        if (matchWord("call")) {
+            auto result = std::make_shared<Stmt>();
+            result->kind = Stmt::Kind::Message;
+            result->location = previous().location;
+            if (!check(TokenType::Identifier) && !check(TokenType::String)) {
+                error("Expected a global message name after 'call'.");
+                return nullptr;
+            }
+            result->name = token().text;
+            ++current;
+            if (!consume(TokenType::Semicolon, "Expected ';' after global message."))
+                return nullptr;
+            return result;
+        }
 
         if (matchWord("stdout") ||
             matchWord("stdwarn") ||
@@ -1077,13 +1093,15 @@ private:
 
 struct ListValue;
 using ListPtr = std::shared_ptr<ListValue>;
+struct HostReference { std::string path; };
 
 using ValueData = std::variant<
     std::monostate,
     double,
     std::string,
     bool,
-    ListPtr
+    ListPtr,
+    HostReference
 >;
 
 struct Value {
@@ -1095,6 +1113,7 @@ struct Value {
     Value(const char* v) : data(std::string(v)) {}
     Value(bool v) : data(v) {}
     Value(ListPtr v) : data(v) {}
+    Value(HostReference v) : data(std::move(v)) {}
 };
 
 struct ListValue {
@@ -1116,7 +1135,8 @@ std::string valueString(const Value& value) {
 
     if (auto p = std::get_if<bool>(&value.data))
         return *p ? "true" : "false";
-
+    if (auto p = std::get_if<HostReference>(&value.data))
+        return p->path;
     return "[list]";
 }
 
@@ -1158,8 +1178,11 @@ bool equalValues(const Value& a, const Value& b) {
 
     if (auto p = std::get_if<bool>(&a.data))
         return *p == std::get<bool>(b.data);
-
-    return std::get<ListPtr>(a.data) == std::get<ListPtr>(b.data);
+    if (auto p = std::get_if<ListPtr>(&a.data))
+        return *p == std::get<ListPtr>(b.data);
+    if (auto p = std::get_if<HostReference>(&a.data))
+        return p->path == std::get<HostReference>(b.data).path;
+    return false;
 }
 
 struct Environment {
@@ -1218,10 +1241,12 @@ class Interpreter {
 public:
     Interpreter(
         std::vector<ScriptError>& errors,
-        std::unordered_map<std::string, Value>& persistent
+        std::unordered_map<std::string, Value>& persistent,
+        ScriptHost* host
     ) : errors(errors),
         globals(std::make_shared<Environment>()),
         persistent(persistent),
+        host(host),
         random(std::random_device{}()) {
 
         for (const auto& item : persistent)
@@ -1296,6 +1321,7 @@ private:
     std::vector<ScriptError>& errors;
     std::shared_ptr<Environment> globals;
     std::unordered_map<std::string, Value>& persistent;
+    ScriptHost* host = nullptr;
     std::unordered_map<std::string, FunctionData> functions;
     std::mt19937 random;
     std::string filename;
@@ -1324,6 +1350,8 @@ private:
                 return Value(expr->number);
 
             case Expr::Kind::Variable:
+                if (expr->text == "Sao" || expr->text == "obj")
+                    return Value(HostReference{expr->text});
                 return env->get(expr->text);
 
             case Expr::Kind::List: {
@@ -1404,15 +1432,21 @@ private:
 
             case Expr::Kind::Member: {
                 Value object = evaluate(expr->left, env);
-
+                if (auto hostRef = std::get_if<HostReference>(&object.data)) {
+                    const std::string path = hostRef->path + "." + expr->text;
+                    if (path == "Sao.sceneTimer")
+                        return Value(host && host->sceneTimer ? host->sceneTimer() : 0.0);
+                    if (path == "Sao.Exit") {
+                        if (host && host->requestExit) host->requestExit();
+                        return Value();
+                    }
+                    return Value(HostReference{path});
+                }
                 if (auto list = std::get_if<ListPtr>(&object.data)) {
                     if (expr->text == "length")
                         return Value(static_cast<double>((*list)->values.size()));
                 }
-
-                throw std::runtime_error(
-                    "Unknown member '" + expr->text + "'."
-                );
+                throw std::runtime_error("Unknown member '" + expr->text + "'.");
             }
 
             case Expr::Kind::Index: {
@@ -1514,10 +1548,58 @@ private:
         const ExprPtr& expr,
         const std::shared_ptr<Environment>& env
     ) {
+        // Project-level host calls. Scene names may be bare identifiers or strings.
+        auto hostString = [&](const ExprPtr& arg) -> std::string {
+            if (arg && arg->kind == Expr::Kind::Variable) return arg->text;
+            return valueString(evaluate(arg, env));
+        };
+        if (host && expr->left->kind == Expr::Kind::Member) {
+            const auto member = expr->left;
+            if (member->left && member->left->kind == Expr::Kind::Variable &&
+                member->left->text == "Sao") {
+                const std::string action = member->text;
+                if (action == "changeScene" || action == "pauseTo") {
+                    if (expr->arguments.size() != 1) throw std::runtime_error(action + " expects one scene name.");
+                    const auto scene = hostString(expr->arguments[0]);
+                    if (action == "changeScene" && host->changeScene) host->changeScene(scene);
+                    if (action == "pauseTo" && host->pauseTo) host->pauseTo(scene);
+                    return Value();
+                }
+                if (action == "prevScene") {
+                    if (!expr->arguments.empty()) throw std::runtime_error("prevScene expects no arguments.");
+                    if (host->prevScene) host->prevScene();
+                    return Value();
+                }
+                if (action == "broadcast") {
+                    if (expr->arguments.size() != 1) throw std::runtime_error("broadcast expects one message.");
+                    if (host->broadcast) host->broadcast(hostString(expr->arguments[0]));
+                    return Value();
+                }
+            }
+            if (member->left && member->left->kind == Expr::Kind::Member &&
+                member->left->left && member->left->left->kind == Expr::Kind::Variable &&
+                member->left->left->text == "Sao" && member->text == "clone") {
+                if (!expr->arguments.empty()) throw std::runtime_error("clone expects no arguments.");
+                if (host->cloneObject) host->cloneObject(member->left->text);
+                return Value();
+            }
+            if (member->left && member->left->kind == Expr::Kind::Variable &&
+                member->left->text == "obj" && member->text == "destroy") {
+                if (!expr->arguments.empty()) throw std::runtime_error("destroy expects no arguments.");
+                if (host->destroyCurrentObject) host->destroyCurrentObject();
+                return Value();
+            }
+            if (member->left && member->left->kind == Expr::Kind::Member &&
+                member->left->left && member->left->left->kind == Expr::Kind::Variable &&
+                member->left->left->text == "Sao" && member->left->text == "sceneTimer" &&
+                member->text == "reset") {
+                if (!expr->arguments.empty()) throw std::runtime_error("sceneTimer.reset expects no arguments.");
+                if (host->resetSceneTimer) host->resetSceneTimer();
+                return Value();
+            }
+        }
         std::vector<Value> args;
-
-        for (const auto& arg : expr->arguments)
-            args.push_back(evaluate(arg, env));
+        for (const auto& arg : expr->arguments) args.push_back(evaluate(arg, env));
 
         if (expr->left->kind == Expr::Kind::Variable) {
             return callFunction(expr->left->text, args);
@@ -1813,6 +1895,12 @@ private:
                 evaluate(statement->expression, env);
                 break;
 
+            case Stmt::Kind::Message:
+                if (!host || !host->broadcast)
+                    throw std::runtime_error("Global messages require an active project runtime.");
+                host->broadcast(statement->name);
+                break;
+
             case Stmt::Kind::Output: {
                 Value value = evaluate(statement->expression, env);
                 std::string text = valueString(value);
@@ -1903,6 +1991,7 @@ private:
 
 struct ScriptEngine::RuntimeData {
     std::unordered_map<std::string, Value> persistent;
+    ScriptHost host;
     std::vector<ScriptError> errors;
     Program program;
     std::unique_ptr<Interpreter> interpreter;
@@ -1961,7 +2050,7 @@ bool ScriptEngine::loadFile(
     }
 
     runtime->interpreter = std::make_unique<Interpreter>(
-        runtime->errors, runtime->persistent);
+        runtime->errors, runtime->persistent, &runtime->host);
     runtime->interpreter->setFilename(filename);
     runtime->loaded = true;
     errors.clear();
@@ -2010,6 +2099,10 @@ bool ScriptEngine::invokeFunction(
 
 bool ScriptEngine::hasFunction(const std::string& name) const {
     return runtime->interpreter && runtime->interpreter->hasFunction(name);
+}
+
+void ScriptEngine::setHost(ScriptHost host) {
+    runtime->host = std::move(host);
 }
 
 bool ScriptEngine::executeFile(
