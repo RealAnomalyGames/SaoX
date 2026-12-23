@@ -1273,16 +1273,24 @@ public:
             // Register every function before executing any script code.
             for (const auto& statement : program.statements) {
                 if (statement->kind == Stmt::Kind::Function) {
-                    if (functions.count(statement->name))
+                    auto& overloads = functions[statement->name];
+
+                    // onCall is an event subscription, not an ordinary
+                    // function declaration. A script may subscribe to
+                    // multiple global messages using the same function name:
+                    // func onCall(gameStarted) { ... }
+                    // func onCall(enemyReady) { ... }
+                    if (statement->name != "onCall" && !overloads.empty()) {
                         throw std::runtime_error(
                             "Function '" + statement->name +
                             "' is already declared."
                         );
+                    }
 
-                    functions[statement->name] = {
+                    overloads.push_back({
                         statement->parameters,
                         statement->statements
-                    };
+                    });
                 }
             }
 
@@ -1298,7 +1306,7 @@ public:
             if (main == functions.end())
                 return true;
 
-            if (!main->second.parameters.empty())
+            if (main->second.empty() || !main->second.front().parameters.empty())
                 throw std::runtime_error("main() cannot have parameters.");
 
             callFunction("main", {});
@@ -1319,7 +1327,8 @@ public:
     }
 
     bool hasFunction(const std::string& name) const {
-        return functions.find(name) != functions.end();
+        auto found = functions.find(name);
+        return found != functions.end() && !found->second.empty();
     }
 
     bool invokeFunction(const std::string& name, const std::vector<Value>& args) {
@@ -1337,7 +1346,7 @@ private:
     std::shared_ptr<Environment> globals;
     std::unordered_map<std::string, Value>& persistent;
     ScriptHost* host = nullptr;
-    std::unordered_map<std::string, FunctionData> functions;
+    std::unordered_map<std::string, std::vector<FunctionData>> functions;
     std::mt19937 random;
     std::string filename;
 
@@ -1851,7 +1860,32 @@ private:
             throw std::runtime_error("Undefined function '" + name + "'.");
         }
 
-        const FunctionData& function = found->second;
+        const FunctionData* selected = nullptr;
+
+        if (name == "onCall") {
+            // The single identifier in onCall(messageName) is the message
+            // subscription name. Match it against the broadcast payload.
+            if (args.size() != 1) return Value();
+            const auto* message = std::get_if<std::string>(&args[0].data);
+            if (!message) return Value();
+
+            for (const auto& candidate : found->second) {
+                if (candidate.parameters.size() == 1 &&
+                    candidate.parameters.front() == *message) {
+                    selected = &candidate;
+                    break;
+                }
+            }
+
+            // No subscription for this message is a normal event no-op.
+            if (!selected) return Value();
+        } else {
+            if (found->second.empty())
+                throw std::runtime_error("Function '" + name + "' is not defined.");
+            selected = &found->second.front();
+        }
+
+        const FunctionData& function = *selected;
 
         if (args.size() != function.parameters.size())
             throw std::runtime_error(
@@ -1860,8 +1894,12 @@ private:
 
         auto local = std::make_shared<Environment>(globals);
 
-        for (std::size_t i = 0; i < args.size(); ++i)
-            local->define(function.parameters[i], args[i]);
+        // onCall's declaration identifier is its message filter, not a local
+        // variable parameter. Other functions retain normal parameter binding.
+        if (name != "onCall") {
+            for (std::size_t i = 0; i < args.size(); ++i)
+                local->define(function.parameters[i], args[i]);
+        }
 
         try {
             executeStatements(function.body, local);
