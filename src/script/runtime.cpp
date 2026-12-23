@@ -463,12 +463,27 @@ private:
         }
 
         result->name = token().text;
+        const bool isKeyPressedHandler = result->name == "keyPressed";
         ++current;
 
         if (!consume(TokenType::LeftParen, "Expected '(' after function name."))
             return nullptr;
 
-        if (!check(TokenType::RightParen)) {
+        if (isKeyPressedHandler) {
+            // keyPressed declarations bind directly to a key name:
+            // func keyPressed("SPACE") { ... }
+            if (!check(TokenType::String)) {
+                error("Expected a quoted key name in keyPressed(...), e.g. keyPressed(\"SPACE\").");
+                return nullptr;
+            }
+
+            std::string key = token().text;
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
+                return static_cast<char>(std::toupper(c));
+            });
+            result->name = "keyPressed@" + key;
+            ++current;
+        } else if (!check(TokenType::RightParen)) {
             do {
                 if (!check(TokenType::Identifier)) {
                     error("Expected parameter name.");
