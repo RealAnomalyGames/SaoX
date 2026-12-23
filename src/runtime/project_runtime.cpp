@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iostream>
 #include <unordered_map>
 #include <utility>
 
@@ -40,6 +41,48 @@ struct ProjectRuntime::Impl {
     std::uint64_t currentObjectId = 0;
     bool running = false;
     bool exitRequested = false;
+    ProjectRuntime* facade = nullptr;
+
+    ScriptHost makeHost(std::uint64_t objectId) {
+        ScriptHost host;
+        host.changeScene = [this](const std::string& name) {
+            std::vector<RuntimeError> errors;
+            if (facade && !facade->changeScene(name, errors))
+                for (const auto& error : errors) std::cerr << error.message << '\n';
+        };
+        host.pauseTo = [this](const std::string& name) {
+            std::vector<RuntimeError> errors;
+            if (facade && !facade->pauseTo(name, errors))
+                for (const auto& error : errors) std::cerr << error.message << '\n';
+        };
+        host.prevScene = [this]() {
+            std::vector<RuntimeError> errors;
+            if (facade && !facade->prevScene(errors))
+                for (const auto& error : errors) std::cerr << error.message << '\n';
+        };
+        host.sceneTimer = [this]() { return active.timer; };
+        host.resetSceneTimer = [this]() { active.timer = 0.0; active.timerThresholdsFired.clear(); };
+        host.cloneObject = [this](const std::string& name) {
+            std::vector<RuntimeError> errors;
+            if (facade && facade->cloneObject(name, errors) == 0)
+                for (const auto& error : errors) std::cerr << error.message << '\n';
+        };
+        host.destroyCurrentObject = [this, objectId]() {
+            if (objectId == 0) return;
+            for (auto& item : active.objects) {
+                if (item.info.id == objectId && item.info.alive) {
+                    item.info.alive = false;
+                    item.script.reset();
+                    break;
+                }
+            }
+        };
+        host.broadcast = [this](const std::string& message) {
+            if (facade) facade->broadcast(message);
+        };
+        host.requestExit = [this]() { exitRequested = true; };
+        return host;
+    }
 
     const Scene* findScene(const std::string& name) const {
         if (!project) return nullptr;
@@ -62,6 +105,7 @@ struct ProjectRuntime::Impl {
         instance.info.definition = definition.name;
         instance.info.clone = clone;
         instance.script = std::make_unique<ScriptEngine>();
+        instance.script->setHost(makeHost(instance.info.id));
         std::vector<ScriptError> scriptErrors;
         if (!instance.script->loadFile(definition.path, scriptErrors) ||
             !instance.script->run(scriptErrors)) {
@@ -83,6 +127,7 @@ struct ProjectRuntime::Impl {
         destination = SceneState{};
         destination.definition = &scene;
         destination.mainScript = std::make_unique<ScriptEngine>();
+        destination.mainScript->setHost(makeHost(0));
         std::vector<ScriptError> scriptErrors;
         if (!destination.mainScript->loadFile(scene.mainScript, scriptErrors) ||
             !destination.mainScript->run(scriptErrors)) {
@@ -113,7 +158,9 @@ struct ProjectRuntime::Impl {
     }
 };
 
-ProjectRuntime::ProjectRuntime() : impl(std::make_unique<Impl>()) {}
+ProjectRuntime::ProjectRuntime() : impl(std::make_unique<Impl>()) {
+    impl->facade = this;
+}
 ProjectRuntime::~ProjectRuntime() = default;
 
 bool ProjectRuntime::start(const Project& project,
