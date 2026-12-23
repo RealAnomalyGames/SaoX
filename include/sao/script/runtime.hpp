@@ -3,6 +3,7 @@
 #include "sao/script/token.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -11,6 +12,20 @@
 namespace Sao {
 
 using ScriptArgument = std::variant<std::monostate, double, std::string, bool>;
+
+// Host functions supplied by ProjectRuntime. They are deliberately narrow:
+// SXScript controls project lifecycle without depending on rendering/input APIs.
+struct ScriptHost {
+    std::function<void(const std::string&)> changeScene;
+    std::function<void(const std::string&)> pauseTo;
+    std::function<void()> prevScene;
+    std::function<double()> sceneTimer;
+    std::function<void()> resetSceneTimer;
+    std::function<void(const std::string&)> cloneObject;
+    std::function<void()> destroyCurrentObject;
+    std::function<void(const std::string&)> broadcast;
+    std::function<void()> requestExit;
+};
 
 class ScriptEngine {
 public:
@@ -39,6 +54,7 @@ public:
     );
     bool hasFunction(const std::string& name) const;
     void reset();
+    void setHost(ScriptHost host);
 
 private:
     struct RuntimeData;
