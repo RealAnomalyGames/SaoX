@@ -31,7 +31,8 @@ bool Engine::initialize(const std::filesystem::path& projectPath) {
         std::cerr << "Failed to create game window.\n";
         return false;
     }
-
+    
+    started = false;
     SXRuntimeHooks hooks;
 
     hooks.message = [this](const std::string& message) {
@@ -50,11 +51,12 @@ bool Engine::initialize(const std::filesystem::path& projectPath) {
         gameWindow.close();
     };
 
-    hooks.engineCommand = [](const SXCommand& command,
-                             std::string& errorMessage) -> bool {
+    hooks.engineCommand = [](
+        const SXCommand& command,
+        std::string& errorMessage
+    ) -> bool {
         errorMessage =
-            "The requested command requires an engine subsystem "
-            "that is not implemented yet. Command type: " +
+            "Command requires an engine subsystem: " +
             std::to_string(static_cast<int>(command.type));
 
         return false;
@@ -81,7 +83,18 @@ bool Engine::initialize(const std::filesystem::path& projectPath) {
 }
 
 void Engine::run() {
-    if (!initialized) {
+    if (!initialized || started) {
+        return;
+    }
+
+    started = true;
+
+    // Execute the global startup callback exactly once.
+    if (!scriptRuntime.invoke("onStart", "")) {
+        std::cerr << "SXLanguage startup error: "
+                  << scriptRuntime.error() << '\n';
+
+        gameWindow.close();
         return;
     }
 
