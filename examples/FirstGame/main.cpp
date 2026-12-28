@@ -6,4 +6,6 @@ int main() {
     game.framerate = 60;
 
     game.run();
+
+    return 0;
 }
