@@ -15,9 +15,21 @@ jobs:
       - name: Configure CMake
         run: cmake -S . -B build -A x64
 
-      - name: Build Sao-1X
-        run: cmake --build build --config Release
+      - name: Build SaoX Compiler
+        run: cmake --build build --config Release --target saox_compiler
 
-      - name: Validate FirstGame syntax
+      - name: Run SaoX Syntax Validation
+        shell: pwsh
         run: |
-          .\build\Release\saox_compiler.exe examples\FirstGame\main.sao
+          $compiler = Get-ChildItem build -Filter saox_compiler.exe -Recurse |
+            Select-Object -First 1
+
+          if (-not $compiler) {
+              throw "SaoX compiler executable was not generated."
+          }
+
+          & $compiler.FullName examples/FirstGame/main.sao
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "SaoX syntax validation failed."
+          }
