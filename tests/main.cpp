@@ -126,6 +126,54 @@ int main() {
         return 1;
     }
 
+    const std::string sleepScript = R"(
+        fnc onCreate("Player") {
+            Sao.msg("Before sleep");
+            Sao.sleep(3);
+            Sao.msg("After sleep");
+        }
+    )";
+
+    if (!language.loadSource(sleepScript)) {
+        std::cerr << language.error() << '\n';
+        return 1;
+    }
+
+    int messages = 0;
+
+    Sao::SXRuntimeHooks sleepHooks;
+
+    sleepHooks.message = [&](const std::string&) {
+        ++messages;
+    };
+
+    language.setHooks(std::move(sleepHooks));
+
+    if (!language.invoke("onCreate", "Player")) {
+        std::cerr << language.error() << '\n';
+        return 1;
+    }
+
+    if (messages != 1) {
+        std::cerr << "Sleep did not pause execution.\n";
+        return 1;
+    }
+
+    language.update();
+    language.update();
+
+    if (messages != 1) {
+        std::cerr << "Sleep resumed too early.\n";
+        return 1;
+    }
+
+    language.update();
+
+    if (messages != 2) {
+        std::cerr << "Sleep did not resume after three frames.\n";
+        return 1;
+    }
+
     std::cout << "All SXLanguage tests passed.\n";
     return 0;
 }
