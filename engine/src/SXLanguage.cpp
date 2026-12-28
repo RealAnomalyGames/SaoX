@@ -400,6 +400,7 @@ bool SXLanguage::parseCallback(SXCallback& callback) {
     }
 
     const std::vector<std::string> validCallbacks = {
+        "onStart",
         "onCreate",
         "onDestroy",
         "onUpdate",
@@ -415,8 +416,13 @@ bool SXLanguage::parseCallback(SXCallback& callback) {
         return false;
     }
 
-    if (!expect("(") || !expectString(callback.target)) {
-        return false;
+    if (!expect("(")) return false;
+
+    if (callback.name == "onStart") {
+        callback.target.clear();
+    }
+    else {
+        if (!expectString(callback.target)) return false;
     }
 
     if (callback.name == "onMouseDown") {
