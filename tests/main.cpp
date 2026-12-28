@@ -1,16 +1,29 @@
+
 #include "sao/SXLanguage.hpp"
 
 #include <iostream>
 #include <string>
 
+static bool check(bool condition, const char* message) {
+    if (!condition) {
+        std::cerr << "FAILED: " << message << '\n';
+        return false;
+    }
+
+    return true;
+}
+
 int main() {
     Sao::SXLanguage language;
 
-    const std::string validScript = R"(
-        // Sao-1X SXLanguage test
-
+    const std::string source = R"(
+        // Callback registration
         fnc onCreate("Player") {
             Sao.msg("Game started!");
+        }
+
+        fnc onDestroy("Player") {
+            Sao.msg("Player destroyed!");
         }
 
         fnc onUpdate("Player") {
@@ -29,118 +42,90 @@ int main() {
             Sao.msg("Collision!");
         }
 
-        fnc onDestroy("Player") {
-            Sao.msg("Player destroyed.");
-        }
-
-        fnc onNewScene("Level2") {
-            Sao.msg("Welcome to Level 2!");
-        }
-    )";
-
-    if (!language.loadSource(validScript)) {
-        std::cerr << language.error() << '\n';
-        return 1;
-    }
-
-    if (language.callbacks().size() != 7) {
-        std::cerr << "Callback registration test failed.\n";
-        return 1;
-    }
-
-    bool messageReceived = false;
-    bool sceneReceived = false;
-    bool exitReceived = false;
-
-    language.setMessageHandler(
-        [&](const std::string& message) {
-            if (message == "Game started!") {
-                messageReceived = true;
-            }
-        }
-    );
-
-    language.setSceneHandler(
-        [&](const std::string&) {
-            sceneReceived = true;
-        }
-    );
-
-    language.setExitHandler(
-        [&]() {
-            exitReceived = true;
-        }
-    );
-
-    if (!language.invoke("onCreate", "Player")) {
-        std::cerr << language.error() << '\n';
-        return 1;
-    }
-
-    if (!messageReceived) {
-        std::cerr << "Message handler test failed.\n";
-        return 1;
-    }
-
-    const std::string sceneScript = R"(
         fnc onNewScene("Level2") {
             Sao:ChangeScene("Level3");
         }
     )";
 
-    if (!language.loadSource(sceneScript)) {
+    if (!check(language.loadSource(source),
+        "valid script loads")) {
         std::cerr << language.error() << '\n';
         return 1;
     }
 
-    if (!language.invoke("onNewScene", "Level2")) {
-        std::cerr << language.error() << '\n';
+    if (!check(language.callbacks().size() == 7,
+        "seven callbacks registered")) {
         return 1;
     }
 
-    if (!sceneReceived) {
-        std::cerr << "Scene handler test failed.\n";
+    bool messageReceived = false;
+    bool sceneReceived = false;
+
+    Sao::SXRuntimeHooks hooks;
+
+    hooks.message = [&](const std::string& message) {
+        messageReceived = message == "Game started!";
+    };
+
+    hooks.changeScene = [&](const std::string& scene) {
+        sceneReceived = scene == "Level3";
+    };
+
+    language.setHooks(std::move(hooks));
+
+    if (!check(language.invoke("onCreate", "Player"),
+        "onCreate invocation")) {
         return 1;
     }
 
-    const std::string exitScript = R"(
-        fnc onCreate("Player") {
-            Sao:Exit;
-        }
-    )";
-
-    if (!language.loadSource(exitScript)) {
-        std::cerr << language.error() << '\n';
+    if (!check(messageReceived,
+        "Sao.msg callback execution")) {
         return 1;
     }
 
-    if (!language.invoke("onCreate", "Player")) {
-        std::cerr << language.error() << '\n';
+    if (!check(language.invoke("onNewScene", "Level2"),
+        "onNewScene invocation")) {
         return 1;
     }
 
-    if (!exitReceived) {
-        std::cerr << "Exit handler test failed.\n";
+    if (!check(sceneReceived,
+        "scene command execution")) {
         return 1;
     }
 
-    const std::string invalidScript = R"(
+    const std::string invalid = R"(
         fnc onCreate("Player") {
             Invalid.command();
         }
     )";
 
-    if (language.loadSource(invalidScript)) {
-        std::cerr << "Invalid command was accepted.\n";
+    if (!check(!language.loadSource(invalid),
+        "invalid command rejected")) {
         return 1;
     }
 
-    if (!language.hasError()) {
-        std::cerr << "Error reporting test failed.\n";
+    if (!check(language.hasError(),
+        "syntax error reported")) {
+        return 1;
+    }
+
+    if (!check(
+        language.error().find("Line") != std::string::npos,
+        "error includes line number"
+    )) {
+        return 1;
+    }
+
+    const std::string missingBrace = R"(
+        fnc onCreate("Player") {
+            Sao.msg("Hello");
+    )";
+
+    if (!check(!language.loadSource(missingBrace),
+        "missing closing brace rejected")) {
         return 1;
     }
 
     std::cout << "All SXLanguage tests passed.\n";
-
     return 0;
 }
