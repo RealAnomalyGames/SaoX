@@ -1,4 +1,3 @@
-
 cmake_minimum_required(VERSION 3.20)
 
 project(SaoX
@@ -23,6 +22,7 @@ add_library(SaoXEngine STATIC
     engine/src/Engine.cpp
     engine/src/Project.cpp
     engine/src/Window.cpp
+    engine/src/SXLanguage.cpp
 )
 
 target_include_directories(SaoXEngine PUBLIC
