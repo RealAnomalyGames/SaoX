@@ -53,27 +53,29 @@ LRESULT CALLBACK Window::windowProcedure(
 
             if (window && !window->gameMessage.empty()) {
                 RECT messageRect = client;
-                messageRect.bottom = messageRect.top + 32;
+                messageRect.bottom = 32;
 
-                HBRUSH whiteBrush = CreateSolidBrush(
+                HBRUSH white = CreateSolidBrush(
                     RGB(255, 255, 255)
                 );
 
-                FillRect(dc, &messageRect, whiteBrush);
-                DeleteObject(whiteBrush);
+                FillRect(dc, &messageRect, white);
+                DeleteObject(white);
 
-                SetBkColor(dc, RGB(255, 255, 255));
+                SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, RGB(0, 0, 0));
 
-                messageRect.left += 10;
-                messageRect.top += 5;
+                messageRect.left = 10;
+                messageRect.top = 5;
+                messageRect.right -= 10;
 
                 DrawTextA(
                     dc,
                     window->gameMessage.c_str(),
                     -1,
                     &messageRect,
-                    DT_LEFT | DT_TOP | DT_SINGLELINE
+                    DT_LEFT | DT_TOP | DT_SINGLELINE |
+                    DT_END_ELLIPSIS
                 );
             }
 
@@ -98,7 +100,6 @@ bool Window::create(
     bool fullscreen
 ) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
-
     const wchar_t* className = L"SaoXWindowClass";
 
     WNDCLASSW windowClass{};
@@ -126,12 +127,10 @@ bool Window::create(
     int actualWidth = rect.right - rect.left;
     int actualHeight = rect.bottom - rect.top;
 
-    int x = CW_USEDEFAULT;
-    int y = CW_USEDEFAULT;
+    int x = fullscreen ? 0 : CW_USEDEFAULT;
+    int y = fullscreen ? 0 : CW_USEDEFAULT;
 
     if (fullscreen) {
-        x = 0;
-        y = 0;
         actualWidth = GetSystemMetrics(SM_CXSCREEN);
         actualHeight = GetSystemMetrics(SM_CYSCREEN);
     }
@@ -163,7 +162,6 @@ bool Window::create(
     UpdateWindow(windowHandle);
 
     open = true;
-
     return true;
 }
 
