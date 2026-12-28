@@ -6,7 +6,8 @@ namespace sao {
 
 class Game {
 public:
-    Game(const std::string& name, int width, int height);
+    Game(const std::string& title, int width, int height);
+    ~Game();
 
     int framerate = 60;
 
@@ -17,17 +18,17 @@ public:
     Game& operator=(const Game&) = delete;
 
 private:
-    std::string title;
-    int windowWidth;
-    int windowHeight;
+    std::string title_;
+    int width_;
+    int height_;
 
-    bool running = false;
+    bool running_ = false;
+    void* window_ = nullptr;
 
-    void createWindow();
+    bool createWindow();
     void processEvents();
     void update();
-
-    void* windowHandle = nullptr;
+    void render();
 };
 
 }
