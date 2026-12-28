@@ -1,4 +1,3 @@
-
 #include "sao/Engine.hpp"
 
 #include <iostream>
@@ -18,9 +17,7 @@ bool Engine::initialize(
 
     if (!currentProject.load(projectPath)) {
         std::cerr << "Project error: "
-                  << currentProject.error()
-                  << '\n';
-
+                  << currentProject.error() << '\n';
         return false;
     }
 
@@ -36,39 +33,32 @@ bool Engine::initialize(
         return false;
     }
 
-    scriptRuntime.setMessageHandler(
-        [this](const std::string& message) {
-            gameWindow.setMessage(message);
-        }
-    );
+    SXRuntimeHooks hooks;
 
-    scriptRuntime.setSceneHandler(
-        [this](const std::string&) {
-            gameWindow.clearMessage();
-        }
-    );
+    hooks.message = [this](const std::string& message) {
+        gameWindow.setMessage(message);
+    };
 
-    scriptRuntime.setExitHandler(
-        [this]() {
-            gameWindow.close();
-        }
-    );
+    hooks.changeScene = [this](const std::string&) {
+        gameWindow.clearMessage();
+    };
 
-    scriptRuntime.setCommandHandler(
-        [](const SXCommand& command) {
-            std::cerr
-                << "SXLanguage command reserved for a later engine subsystem: "
-                << command.source
-                << '\n';
-        }
-    );
+    hooks.exit = [this]() {
+        gameWindow.close();
+    };
 
-    const auto scriptPath = projectPath / "main.sxl";
+    hooks.engineCommand = [](const SXCommand& command) {
+        std::cerr
+            << "Command requires its engine subsystem: "
+            << static_cast<int>(command.type)
+            << '\n';
+    };
 
-    if (!scriptRuntime.loadFile(scriptPath)) {
+    scriptRuntime.setHooks(std::move(hooks));
+
+    if (!scriptRuntime.loadFile(projectPath / "main.sxl")) {
         std::cerr << "SXLanguage error: "
-                  << scriptRuntime.error()
-                  << '\n';
+                  << scriptRuntime.error() << '\n';
 
         gameWindow.close();
         return false;
@@ -78,9 +68,8 @@ bool Engine::initialize(
 
     std::cout << "Sao-1X initialized successfully.\n";
     std::cout << "Game: " << properties.gameName << '\n';
-    std::cout << "SXLanguage callbacks: "
-              << scriptRuntime.callbacks().size()
-              << '\n';
+    std::cout << "Registered callbacks: "
+              << scriptRuntime.callbacks().size() << '\n';
 
     return true;
 }
@@ -92,6 +81,16 @@ void Engine::run() {
 
     while (gameWindow.isOpen()) {
         gameWindow.processMessages();
+
+        scriptRuntime.update();
+
+        if (scriptRuntime.hasError()) {
+            std::cerr << "SXLanguage runtime error: "
+                      << scriptRuntime.error() << '\n';
+
+            gameWindow.close();
+            break;
+        }
 
         std::this_thread::sleep_for(
             std::chrono::milliseconds(1)
@@ -105,7 +104,6 @@ void Engine::shutdown() {
     }
 
     gameWindow.close();
-
     initialized = false;
 
     std::cout << "Sao-1X shut down.\n";
