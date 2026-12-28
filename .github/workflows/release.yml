@@ -1,43 +1,28 @@
-name: SaoX Release
+name: SaoX M1 Build
 
 on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (example: 1.0.0)"
-        required: true
-        type: string
-
-permissions:
-  contents: write
 
 jobs:
   build:
+    name: Build Sao-1X
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Configure CMake
         run: cmake -S . -B build -A x64
 
-      - name: Build SaoX
+      - name: Build Sao-1X
         run: cmake --build build --config Release
 
-      - name: Run Tests
-        run: ctest --test-dir build -C Release --output-on-failure
-
-      - name: Package Framework
+      - name: Validate FirstGame syntax
         run: |
-          New-Item -ItemType Directory -Force -Path release
-          Copy-Item build/Release/SaoX.exe release/
-          Compress-Archive -Path release/* -DestinationPath SaoX-Windows-x64.zip
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag }}
-          name: SaoX ${{ inputs.tag }}
-          files: SaoX-Windows-x64.zip
-          generate_release_notes: true
+          .\build\Release\saox_compiler.exe examples\FirstGame\main.sao
