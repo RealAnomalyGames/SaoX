@@ -139,6 +139,15 @@ bool Project::load(const std::filesystem::path& directory) {
         projectProperties.windowHeight =
             getInteger(json, "windowHeight", 480);
 
+        projectProperties.stepsPerSecond =
+            getInteger(json, "stepsPerSecond", 30);
+
+        if (projectProperties.stepsPerSecond <= 0) {
+            throw std::runtime_error(
+                "Invalid stepsPerSecond. Value must be greater than zero."
+            );
+        }
+
         projectProperties.isFullscreen =
             getBoolean(json, "isFullscreen", false);
 
