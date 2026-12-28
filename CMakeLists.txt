@@ -1,9 +1,10 @@
+
 cmake_minimum_required(VERSION 3.20)
 
-project(Sao1X
+project(SaoX
     VERSION 1.0.0
-    DESCRIPTION "Sao-1X Game Framework"
-    LANGUAGES C CXX
+    DESCRIPTION "Sao-1X Game Development Framework"
+    LANGUAGES CXX
 )
 
 set(CMAKE_CXX_STANDARD 17)
@@ -11,61 +12,49 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "Sao-1X currently supports Windows only.")
+    message(FATAL_ERROR "SaoX currently supports Windows only.")
 endif()
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Sao-1X requires Windows x64.")
+    message(FATAL_ERROR "SaoX requires a 64-bit compiler.")
 endif()
 
-set(CMAKE_MSVC_RUNTIME_LIBRARY
-    "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+add_library(SaoXEngine STATIC
+    engine/src/Engine.cpp
+    engine/src/Project.cpp
+    engine/src/Window.cpp
 )
 
-include(FetchContent)
-
-FetchContent_Declare(
-    miniz
-    GIT_REPOSITORY https://github.com/richgel999/miniz.git
-    GIT_TAG 3.1.0
-    GIT_SHALLOW TRUE
+target_include_directories(SaoXEngine PUBLIC
+    engine/include
 )
 
-FetchContent_MakeAvailable(miniz)
-
-add_executable(sao1x
-    src/main.cpp
-    src/core/core.cpp
-
-    src/project/project_config.cpp
-    src/project/project_loader.cpp
-    src/project/project_validator.cpp
-
-    src/script/runtime.cpp
-    src/runtime/project_runtime.cpp
-)
-
-target_include_directories(sao1x PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-
-target_link_libraries(sao1x PRIVATE miniz)
-
-target_compile_definitions(sao1x PRIVATE
+target_compile_definitions(SaoXEngine PUBLIC
+    UNICODE
+    _UNICODE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
-    _WIN32_WINNT=0x0602
-    WINVER=0x0602
 )
 
-if(MSVC)
-    target_compile_options(sao1x PRIVATE
-        /W4
-        /permissive-
-        /EHsc
+target_link_libraries(SaoXEngine PUBLIC
+    user32
+    gdi32
+)
+
+add_executable(SaoX
+    app/main.cpp
+)
+
+target_link_libraries(SaoX PRIVATE SaoXEngine)
+
+include(CTest)
+
+if(BUILD_TESTING)
+    add_executable(SaoXTests
+        tests/main.cpp
     )
-endif()
 
-set_target_properties(sao1x PROPERTIES
-    OUTPUT_NAME "sao1x"
-)
+    target_link_libraries(SaoXTests PRIVATE SaoXEngine)
+
+    add_test(NAME SaoXTests COMMAND SaoXTests)
+endif()
