@@ -1,16 +1,14 @@
-
 #include "sao/SXLanguage.hpp"
 
 #include <fstream>
 #include <sstream>
 #include <cctype>
 #include <algorithm>
+#include <limits>
 
 namespace Sao {
 
-bool SXLanguage::loadFile(
-    const std::filesystem::path& path
-) {
+bool SXLanguage::loadFile(const std::filesystem::path& path) {
     std::ifstream file(path);
 
     if (!file) {
@@ -33,6 +31,8 @@ bool SXLanguage::loadSource(const std::string& source) {
     wakeFrame = 0;
     sleeping = false;
     running = false;
+    activeCallback = 0;
+    activeCommand = 0;
 
     clearError();
 
@@ -59,16 +59,14 @@ bool SXLanguage::tokenize(const std::string& source) {
 
         if (c == '/' && i + 1 < source.size() &&
             source[i + 1] == '/') {
-
             while (i < source.size() && source[i] != '\n') {
                 ++i;
             }
-
             continue;
         }
 
         if (c == '"') {
-            std::size_t tokenLine = line;
+            const std::size_t tokenLine = line;
             ++i;
 
             std::string value;
@@ -94,9 +92,7 @@ bool SXLanguage::tokenize(const std::string& source) {
                         case 't': value += '\t'; break;
                         case '"': value += '"'; break;
                         case '\\': value += '\\'; break;
-                        default:
-                            value += escaped;
-                            break;
+                        default: value += escaped; break;
                     }
                 }
                 else {
@@ -116,8 +112,7 @@ bool SXLanguage::tokenize(const std::string& source) {
 
         if (std::isalpha(static_cast<unsigned char>(c)) ||
             c == '_') {
-
-            std::size_t start = i;
+            const std::size_t start = i;
 
             while (i < source.size()) {
                 char current = source[i];
@@ -139,22 +134,25 @@ bool SXLanguage::tokenize(const std::string& source) {
             continue;
         }
 
-        if (std::isdigit(static_cast<unsigned char>(c)) ||
-            (c == '-' && i + 1 < source.size() &&
-             std::isdigit(static_cast<unsigned char>(source[i + 1])))) {
-
-            std::size_t start = i++;
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+            const std::size_t start = i;
+            bool decimal = false;
 
             while (i < source.size()) {
                 char current = source[i];
 
-                if (!std::isdigit(
+                if (std::isdigit(
                     static_cast<unsigned char>(current)
-                ) && current != '.') {
+                )) {
+                    ++i;
+                }
+                else if (current == '.' && !decimal) {
+                    decimal = true;
+                    ++i;
+                }
+                else {
                     break;
                 }
-
-                ++i;
             }
 
             tokens.push_back({
@@ -185,7 +183,6 @@ bool SXLanguage::expect(const std::string& value) {
             tokens.empty() ? 1 : tokens.back().line,
             "Expected '" + value + "', reached end of file."
         );
-
         return false;
     }
 
@@ -195,7 +192,6 @@ bool SXLanguage::expect(const std::string& value) {
             "Expected '" + value + "', found '" +
             tokens[tokenPosition].value + "'."
         );
-
         return false;
     }
 
@@ -220,26 +216,22 @@ bool SXLanguage::expectIdentifier(std::string& value) {
 
     value = token.value;
     ++tokenPosition;
-
     return true;
 }
 
 bool SXLanguage::expectString(std::string& value) {
     if (tokenPosition + 1 >= tokens.size() ||
         tokens[tokenPosition + 1].value != "<STRING>") {
-
         setError(
             tokenPosition < tokens.size()
                 ? tokens[tokenPosition].line : 1,
             "Expected quoted string."
         );
-
         return false;
     }
 
     value = tokens[tokenPosition].value;
     tokenPosition += 2;
-
     return true;
 }
 
@@ -252,15 +244,13 @@ bool SXLanguage::expectNumber(std::string& value) {
     const auto& token = tokens[tokenPosition];
 
     if (token.value.empty() ||
-        (!std::isdigit(static_cast<unsigned char>(token.value[0])) &&
-         token.value[0] != '-')) {
-        setError(token.line, "Expected numeric value.");
+        !std::isdigit(static_cast<unsigned char>(token.value[0]))) {
+        setError(token.line, "Expected non-negative numeric value.");
         return false;
     }
 
     value = token.value;
     ++tokenPosition;
-
     return true;
 }
 
@@ -307,12 +297,10 @@ bool SXLanguage::parseCallback() {
     }
 
     if (!expect("(")) return false;
-
     if (!expectString(callback.target)) return false;
 
     if (tokenPosition < tokens.size() &&
         tokens[tokenPosition].value == ",") {
-
         ++tokenPosition;
 
         std::string argument;
@@ -348,7 +336,6 @@ bool SXLanguage::parseCallback() {
 
     while (tokenPosition < tokens.size() &&
            tokens[tokenPosition].value != "}") {
-
         SXCommand command;
 
         if (!parseCommand(command)) {
@@ -416,62 +403,6 @@ bool SXLanguage::parseCommand(SXCommand& command) {
                 command.type = SXCommandType::ChangeScene;
                 command.arguments = {scene};
             }
-            else if (name == "CreateObj") {
-                if (!expect("(")) return false;
-
-                std::string object;
-                std::string image;
-                std::string x;
-                std::string y;
-
-                if (!expectString(object)) return false;
-                if (!expect(",")) return false;
-                if (!expectString(image)) return false;
-                if (!expect(",")) return false;
-                if (!expectNumber(x)) return false;
-                if (!expect(",")) return false;
-                if (!expectNumber(y)) return false;
-
-                command.type = SXCommandType::CreateObject;
-                command.arguments = {object, image, x, y};
-
-                while (tokenPosition < tokens.size() &&
-                       tokens[tokenPosition].value != ")") {
-                    ++tokenPosition;
-                }
-
-                if (!expect(")")) return false;
-            }
-            else if (name == "DestroyObj") {
-                if (!expect("(")) return false;
-
-                std::string target;
-
-                if (tokenPosition < tokens.size() &&
-                    tokens[tokenPosition].value == "self") {
-                    target = "self";
-                    ++tokenPosition;
-                }
-                else if (!expectString(target)) {
-                    return false;
-                }
-
-                if (!expect(")")) return false;
-
-                command.type = SXCommandType::DestroyObject;
-                command.arguments = {target};
-            }
-            else if (name == "setBckgrnd") {
-                if (!expect("(")) return false;
-
-                std::string image;
-
-                if (!expectString(image)) return false;
-                if (!expect(")")) return false;
-
-                command.type = SXCommandType::SetBackground;
-                command.arguments = {image};
-            }
             else {
                 setError(command.line, "Unknown Sao command: " + name);
                 return false;
@@ -481,6 +412,10 @@ bool SXLanguage::parseCommand(SXCommand& command) {
             setError(command.line, "Expected '.' or ':' after Sao.");
             return false;
         }
+    }
+    else if (first == "Sao") {
+        setError(command.line, "Invalid Sao command.");
+        return false;
     }
     else if (first == "sound") {
         if (!expect(".")) return false;
@@ -517,9 +452,15 @@ bool SXLanguage::parseCommand(SXCommand& command) {
             command.type = SXCommandType::SetMovement;
             command.arguments = {direction, speed};
 
-            while (tokenPosition < tokens.size() &&
-                   tokens[tokenPosition].value != ")") {
+            if (tokenPosition < tokens.size() &&
+                tokens[tokenPosition].value == ",") {
                 ++tokenPosition;
+
+                std::string relevant;
+
+                if (!expectIdentifier(relevant)) return false;
+
+                command.arguments.push_back(relevant);
             }
 
             if (!expect(")")) return false;
@@ -532,24 +473,61 @@ bool SXLanguage::parseCommand(SXCommand& command) {
 
             std::string property = tokens[tokenPosition++].value;
 
-            if (!expect("=")) return false;
+            if (property == "position") {
+                if (tokenPosition >= tokens.size()) {
+                    setError(command.line, "Expected position operator.");
+                    return false;
+                }
 
-            std::string value;
+                std::string positionOperator =
+                    tokens[tokenPosition++].value;
 
-            if (!expectNumber(value)) return false;
+                if (positionOperator != "=" &&
+                    positionOperator != "+=") {
+                    setError(command.line, "Expected '=' or '+='.");
+                    return false;
+                }
 
-            if (property == "horizMovement") {
-                command.type = SXCommandType::SetHorizontalMovement;
-            }
-            else if (property == "vertMovement") {
-                command.type = SXCommandType::SetVerticalMovement;
+                if (!expect("Vec2")) return false;
+                if (!expect("(")) return false;
+
+                std::string x;
+                std::string y;
+
+                if (!expectNumber(x)) return false;
+                if (!expect(",")) return false;
+                if (!expectNumber(y)) return false;
+                if (!expect(")")) return false;
+
+                command.type =
+                    positionOperator == "+="
+                        ? SXCommandType::AddPosition
+                        : SXCommandType::SetPosition;
+
+                command.arguments = {x, y};
             }
             else {
-                setError(command.line, "Unsupported object property.");
-                return false;
-            }
+                if (!expect("=")) return false;
 
-            command.arguments = {value};
+                std::string value;
+
+                if (!expectNumber(value)) return false;
+
+                if (property == "horizMovement") {
+                    command.type =
+                        SXCommandType::SetHorizontalMovement;
+                }
+                else if (property == "vertMovement") {
+                    command.type =
+                        SXCommandType::SetVerticalMovement;
+                }
+                else {
+                    setError(command.line, "Unsupported object property.");
+                    return false;
+                }
+
+                command.arguments = {value};
+            }
         }
         else {
             setError(command.line, "Invalid object command.");
@@ -573,6 +551,11 @@ bool SXLanguage::invoke(
     const std::string& target
 ) {
     clearError();
+
+    if (running) {
+        setError(1, "Cannot invoke a callback while another is running.");
+        return false;
+    }
 
     for (std::size_t i = 0; i < registeredCallbacks.size(); ++i) {
         if (registeredCallbacks[i].name != callback ||
@@ -663,6 +646,16 @@ bool SXLanguage::execute(const SXCommand& command) {
                 return false;
             }
 
+            if (steps == 0) {
+                return true;
+            }
+
+            if (steps >
+                std::numeric_limits<std::uint64_t>::max() - frameCounter) {
+                setError(command.line, "Sleep duration is too large.");
+                return false;
+            }
+
             wakeFrame = frameCounter + steps;
             sleeping = true;
             return true;
@@ -706,8 +699,7 @@ void SXLanguage::setError(
     std::size_t line,
     const std::string& message
 ) {
-    lastError =
-        "Line " + std::to_string(line) + ": " + message;
+    lastError = "Line " + std::to_string(line) + ": " + message;
 }
 
 }
