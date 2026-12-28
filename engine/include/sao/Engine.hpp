@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "Project.hpp"
@@ -12,22 +11,16 @@ namespace Sao {
 class Engine {
 public:
     bool initialize(const std::filesystem::path& projectPath);
-
     void run();
-
     void shutdown();
 
     Project& project();
-
     Window& window();
-
     SXLanguage& language();
 
 private:
     Project currentProject;
-
     Window gameWindow;
-
     SXLanguage scriptRuntime;
 
     bool initialized = false;
