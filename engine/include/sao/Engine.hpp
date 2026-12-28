@@ -3,6 +3,9 @@
 
 #include "Project.hpp"
 #include "Window.hpp"
+#include "SXLanguage.hpp"
+
+#include <filesystem>
 
 namespace Sao {
 
@@ -18,10 +21,14 @@ public:
 
     Window& window();
 
+    SXLanguage& language();
+
 private:
     Project currentProject;
 
     Window gameWindow;
+
+    SXLanguage scriptRuntime;
 
     bool initialized = false;
 };
