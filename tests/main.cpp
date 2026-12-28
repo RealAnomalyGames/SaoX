@@ -1,7 +1,5 @@
-
 #include "sao/SXLanguage.hpp"
 
-#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -22,10 +20,6 @@ int main() {
     using namespace Sao;
 
     SXLanguage language;
-
-    // --------------------------------------------------------
-    // Parser coverage
-    // --------------------------------------------------------
 
     const std::string parserScript = R"(
         fnc onCreate("Player") {
@@ -70,58 +64,44 @@ int main() {
         }
     )";
 
-    check(language.loadSource(parserScript), "Parse all M2 syntax");
+    check(language.loadSource(parserScript), "Parse all supported syntax");
 
-    if (!language.hasError()) {
-        check(language.callbacks().size() == 7,
-            "Register all seven callback types");
-    }
-
-    // --------------------------------------------------------
-    // Message execution
-    // --------------------------------------------------------
+    check(language.callbacks().size() == 7,
+          "Register all seven callback types");
 
     std::vector<std::string> messages;
 
     SXRuntimeHooks hooks;
 
-    hooks.message = [&](const std::string& message) {
-        messages.push_back(message);
+    hooks.message = [&](const std::string& value) {
+        messages.push_back(value);
     };
 
     hooks.clearMessage = [&]() {
         messages.push_back("<CLEAR>");
     };
 
-    hooks.changeScene = [&](const std::string& scene) {
-        messages.push_back("<SCENE:" + scene + ">");
+    hooks.changeScene = [&](const std::string& value) {
+        messages.push_back("<SCENE:" + value + ">");
     };
 
     hooks.exit = [&]() {
         messages.push_back("<EXIT>");
     };
 
-    hooks.engineCommand = [](
-        const SXCommand&,
-        std::string&
-    ) {
+    hooks.engineCommand = [](const SXCommand&, std::string&) {
         return true;
     };
 
-    language.setHooks(std::move(hooks));
+    language.setHooks(hooks);
 
     check(language.invoke("onDestroy", "Player"),
-        "Invoke onDestroy callback");
+          "Invoke onDestroy");
 
-    check(
-        !messages.empty() && messages.back() == "Destroyed",
-        "Execute Sao.msg"
-    );
+    check(messages.size() == 1 && messages.back() == "Destroyed",
+          "Execute message command");
 
-    // --------------------------------------------------------
-    // Sleep scheduler
-    // --------------------------------------------------------
-
+    // Sleep scheduler.
     const std::string sleepScript = R"(
         fnc onCreate("SleepTest") {
             Sao.msg("Before");
@@ -130,43 +110,31 @@ int main() {
         }
     )";
 
-    check(language.loadSource(sleepScript), "Parse sleep test");
+    check(language.loadSource(sleepScript), "Parse sleep script");
 
     messages.clear();
-
-    SXRuntimeHooks sleepHooks;
-
-    sleepHooks.message = [&](const std::string& message) {
-        messages.push_back(message);
-    };
-
-    language.setHooks(std::move(sleepHooks));
+    language.setHooks(hooks);
 
     check(language.invoke("onCreate", "SleepTest"),
-        "Start sleep callback");
+          "Invoke sleeping callback");
 
     check(messages.size() == 1 && messages[0] == "Before",
-        "Execute before sleep immediately");
+          "Execute commands before sleep immediately");
 
     language.update();
-    check(messages.size() == 1, "Sleep frame 1");
+    check(messages.size() == 1, "Sleep frame one");
 
     language.update();
-    check(messages.size() == 1, "Sleep frame 2");
+    check(messages.size() == 1, "Sleep frame two");
 
     language.update();
-    check(
-        messages.size() == 2 && messages[1] == "After",
-        "Resume on third frame"
-    );
+    check(messages.size() == 2 && messages[1] == "After",
+          "Resume after three frames");
 
     check(language.activeCallbackCount() == 0,
-        "Finish callback after sleep");
+          "Remove completed callback");
 
-    // --------------------------------------------------------
-    // Zero-frame sleep
-    // --------------------------------------------------------
-
+    // Zero-frame sleep.
     const std::string zeroSleepScript = R"(
         fnc onCreate("ZeroSleep") {
             Sao.msg("First");
@@ -175,26 +143,20 @@ int main() {
         }
     )";
 
-    check(language.loadSource(zeroSleepScript),
-        "Parse zero sleep");
+    check(language.loadSource(zeroSleepScript), "Parse zero sleep");
 
     messages.clear();
-    language.setHooks(sleepHooks);
+    language.setHooks(hooks);
 
     check(language.invoke("onCreate", "ZeroSleep"),
-        "Invoke zero sleep callback");
+          "Invoke zero sleep");
 
-    check(
-        messages.size() == 2 &&
-        messages[0] == "First" &&
-        messages[1] == "Second",
-        "Zero sleep continues immediately"
-    );
+    check(messages.size() == 2 &&
+          messages[0] == "First" &&
+          messages[1] == "Second",
+          "Zero sleep continues immediately");
 
-    // --------------------------------------------------------
-    // Concurrent callbacks
-    // --------------------------------------------------------
-
+    // Concurrent callbacks.
     const std::string concurrentScript = R"(
         fnc onUpdate("A") {
             Sao.msg("A1");
@@ -210,76 +172,73 @@ int main() {
     )";
 
     check(language.loadSource(concurrentScript),
-        "Parse concurrent callback script");
+          "Parse concurrent callbacks");
 
     messages.clear();
-    language.setHooks(sleepHooks);
+    language.setHooks(hooks);
 
-    language.invoke("onUpdate", "A");
-    language.invoke("onUpdate", "B");
+    check(language.invoke("onUpdate", "A"), "Start callback A");
+    check(language.invoke("onUpdate", "B"), "Start callback B");
 
     check(messages.size() == 2,
-        "Both callbacks start independently");
+          "Both callbacks start independently");
 
     language.update();
 
     check(messages.size() == 3 && messages.back() == "B2",
-        "Shorter sleep resumes first");
+          "Shorter sleep resumes first");
 
     language.update();
 
     check(messages.size() == 4 && messages.back() == "A2",
-        "Longer sleep resumes independently");
+          "Longer sleep resumes independently");
 
     check(language.activeCallbackCount() == 0,
-        "Both callbacks finish");
+          "Concurrent callbacks finish");
 
-    // --------------------------------------------------------
-    // Scene change clears message
-    // --------------------------------------------------------
-
+    // Scene change.
     const std::string sceneScript = R"(
         fnc onCreate("SceneTest") {
             Sao.msg("Old message");
             Sao:ChangeScene("Next");
+            Sao.msg("Must not execute");
         }
     )";
 
-    check(language.loadSource(sceneScript),
-        "Parse scene change");
+    check(language.loadSource(sceneScript), "Parse scene change");
 
     messages.clear();
+    language.setHooks(hooks);
 
-    SXRuntimeHooks sceneHooks;
+    check(language.invoke("onCreate", "SceneTest"),
+          "Invoke scene change");
 
-    sceneHooks.message = [&](const std::string& value) {
-        messages.push_back(value);
-    };
+    check(messages.size() == 3 &&
+          messages[0] == "Old message" &&
+          messages[1] == "<CLEAR>" &&
+          messages[2] == "<SCENE:Next>",
+          "Scene change clears message and stops current callback");
 
-    sceneHooks.clearMessage = [&]() {
-        messages.push_back("<CLEAR>");
-    };
+    // Exit stops callback.
+    const std::string exitScript = R"(
+        fnc onCreate("ExitTest") {
+            Sao.msg("Before exit");
+            Sao:Exit;
+            Sao.msg("Must not execute");
+        }
+    )";
 
-    sceneHooks.changeScene = [&](const std::string& value) {
-        messages.push_back("<SCENE:" + value + ">");
-    };
+    check(language.loadSource(exitScript), "Parse exit command");
 
-    language.setHooks(std::move(sceneHooks));
+    messages.clear();
+    language.setHooks(hooks);
 
-    language.invoke("onCreate", "SceneTest");
+    check(language.invoke("onCreate", "ExitTest"), "Invoke exit callback");
 
-    check(
-        messages.size() == 3 &&
-        messages[0] == "Old message" &&
-        messages[1] == "<CLEAR>" &&
-        messages[2] == "<SCENE:Next>",
-        "Scene change clears message and dispatches scene request"
-    );
+    check(messages.size() == 1 && messages[0] == "Before exit",
+          "Exit stops callback execution");
 
-    // --------------------------------------------------------
-    // Engine command dispatch
-    // --------------------------------------------------------
-
+    // Engine command dispatch.
     const std::string commandScript = R"(
         fnc onCreate("CommandTest") {
             Sao:CreateObj("Enemy", "./enemy.png", 10, 20);
@@ -288,72 +247,90 @@ int main() {
         }
     )";
 
-    check(language.loadSource(commandScript),
-        "Parse engine command script");
+    check(language.loadSource(commandScript), "Parse engine commands");
 
     int dispatchedCommands = 0;
 
     SXRuntimeHooks commandHooks;
 
     commandHooks.engineCommand = [&](
-        const SXCommand& command,
+        const SXCommand&,
         std::string&
     ) {
         ++dispatchedCommands;
         return true;
     };
 
-    language.setHooks(std::move(commandHooks));
+    language.setHooks(commandHooks);
 
     check(language.invoke("onCreate", "CommandTest"),
-        "Dispatch engine commands");
+          "Dispatch engine commands");
 
     check(dispatchedCommands == 3,
-        "All engine commands reach engine handler");
+          "All engine commands reach handler");
 
-    // --------------------------------------------------------
-    // Error reporting
-    // --------------------------------------------------------
+    // Missing engine handler.
+    language.setHooks(SXRuntimeHooks{});
 
+    check(!language.invoke("onCreate", "CommandTest"),
+          "Reject commands without an engine handler");
+
+    check(language.hasError(),
+          "Report missing engine handler");
+
+    // Invalid sleep.
     check(!language.loadSource(R"(
         fnc onCreate("Bad") {
             Sao.sleep(-1);
         }
     )"), "Reject negative sleep");
 
-    check(language.hasError(), "Report parser errors");
+    check(language.hasError(), "Report negative sleep error");
 
     check(!language.loadSource(R"(
         fnc onCreate("Bad") {
             Sao.sleep(1.5);
         }
-    )"), "Reject decimal sleep duration");
+    )"), "Reject fractional sleep");
 
+    // Duplicate callbacks.
     check(!language.loadSource(R"(
-        fnc onCreate("Bad") {
-            Unknown.Command();
-        }
-    )"), "Reject unknown command");
+        fnc onCreate("Duplicate") {}
+        fnc onCreate("Duplicate") {}
+    )"), "Reject duplicate callback");
 
+    // Unknown callback.
     check(!language.loadSource(R"(
-        fnc unknownCallback("Bad") {
-            Sao.msg("Invalid");
-        }
+        fnc onSomething("Unknown") {}
     )"), "Reject unknown callback");
 
-    check(!language.loadSource(R"(
-        fnc onCreate("Bad") {
-            Sao.msg("Unclosed);
-        }
-    )"), "Reject unterminated string");
+    // Unterminated string.
+    check(!language.loadSource(
+        "fnc onCreate(\"Bad\") { Sao.msg(\"unfinished); }"
+    ), "Reject unterminated string");
 
-    // --------------------------------------------------------
+    // Mouse button validation.
+    check(language.loadSource(R"(
+        fnc onMouseDown("MouseTest", mouseButtonInt) {
+            Sao.msg("Mouse");
+        }
+    )"), "Parse mouse callback");
+
+    language.setHooks(hooks);
+
+    check(!language.invoke("onMouseDown", "MouseTest", "5"),
+          "Reject invalid mouse button");
+
+    check(language.invoke("onMouseDown", "MouseTest", "0"),
+          "Accept left mouse button");
+
+    std::cout << '\n';
 
     if (failures != 0) {
-        std::cerr << "\n" << failures << " test(s) failed.\n";
-        return EXIT_FAILURE;
+        std::cerr << failures << " test(s) failed.\n";
+        return 1;
     }
 
-    std::cout << "\nAll M2 tests passed.\n";
-    return EXIT_SUCCESS;
+    std::cout << "All SXLanguage tests passed.\n";
+    return 0;
 }
