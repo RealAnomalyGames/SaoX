@@ -15,22 +15,17 @@ public:
     );
 
     void processMessages();
-
     bool isOpen() const;
-
     void close();
 
     HWND handle() const;
 
     void setMessage(const std::string& message);
-
     void clearMessage();
 
 private:
     HWND windowHandle = nullptr;
-
     bool open = false;
-
     bool fullscreenMode = false;
 
     std::string gameMessage;
