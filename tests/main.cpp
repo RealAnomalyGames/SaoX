@@ -21,6 +21,68 @@ int main() {
 
     SXLanguage language;
 
+    // --------------------------------------------------------
+    // Global startup callback
+    // --------------------------------------------------------
+
+    check(language.loadSource(R"(
+        fnc onStart() {
+            Sao.msg("Game started!");
+        }
+
+        fnc onCreate("Player") {
+            Sao.msg("Player created!");
+        }
+    )"), "Parse onStart callback");
+
+    check(
+        language.callbacks().size() == 2 &&
+        language.callbacks()[0].name == "onStart" &&
+        language.callbacks()[0].target.empty(),
+        "Register global onStart callback"
+    );
+
+    std::vector<std::string> startupMessages;
+
+    SXRuntimeHooks startupHooks;
+
+    startupHooks.message = [&](const std::string& message) {
+        startupMessages.push_back(message);
+    };
+
+    language.setHooks(startupHooks);
+
+    check(
+        language.invoke("onStart", ""),
+        "Invoke global onStart callback"
+    );
+
+    check(
+        startupMessages.size() == 1 &&
+        startupMessages[0] == "Game started!",
+        "Execute onStart commands"
+    );
+
+    check(
+        language.invoke("onCreate", "Player"),
+        "Invoke regular object callback after startup"
+    );
+
+    check(
+        startupMessages.size() == 2 &&
+        startupMessages[1] == "Player created!",
+        "Execute object callback independently"
+    );
+
+    check(
+        !language.loadSource(R"(
+            fnc onStart("Player") {
+                Sao.msg("Invalid");
+            }
+        )"),
+        "Reject arguments on onStart"
+    );
+
     const std::string parserScript = R"(
         fnc onCreate("Player") {
             Sao.msg("Created");
