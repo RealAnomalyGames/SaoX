@@ -1,14 +1,13 @@
 #include "sao/Engine.hpp"
 
+#include <chrono>
 #include <iostream>
 #include <thread>
-#include <chrono>
+#include <utility>
 
 namespace Sao {
 
-bool Engine::initialize(
-    const std::filesystem::path& projectPath
-) {
+bool Engine::initialize(const std::filesystem::path& projectPath) {
     if (initialized) {
         return false;
     }
@@ -39,19 +38,26 @@ bool Engine::initialize(
         gameWindow.setMessage(message);
     };
 
-    hooks.changeScene = [this](const std::string&) {
+    hooks.clearMessage = [this]() {
         gameWindow.clearMessage();
+    };
+
+    hooks.changeScene = [this](const std::string& sceneName) {
+        std::cout << "Scene change requested: " << sceneName << '\n';
     };
 
     hooks.exit = [this]() {
         gameWindow.close();
     };
 
-    hooks.engineCommand = [](const SXCommand& command) {
-        std::cerr
-            << "Command requires its engine subsystem: "
-            << static_cast<int>(command.type)
-            << '\n';
+    hooks.engineCommand = [](const SXCommand& command,
+                             std::string& errorMessage) -> bool {
+        errorMessage =
+            "The requested command requires an engine subsystem "
+            "that is not implemented yet. Command type: " +
+            std::to_string(static_cast<int>(command.type));
+
+        return false;
     };
 
     scriptRuntime.setHooks(std::move(hooks));
@@ -81,6 +87,10 @@ void Engine::run() {
 
     while (gameWindow.isOpen()) {
         gameWindow.processMessages();
+
+        if (!gameWindow.isOpen()) {
+            break;
+        }
 
         scriptRuntime.update();
 
