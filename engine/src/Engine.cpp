@@ -36,10 +36,51 @@ bool Engine::initialize(
         return false;
     }
 
+    scriptRuntime.setMessageHandler(
+        [this](const std::string& message) {
+            gameWindow.setMessage(message);
+        }
+    );
+
+    scriptRuntime.setSceneHandler(
+        [this](const std::string&) {
+            gameWindow.clearMessage();
+        }
+    );
+
+    scriptRuntime.setExitHandler(
+        [this]() {
+            gameWindow.close();
+        }
+    );
+
+    scriptRuntime.setCommandHandler(
+        [](const SXCommand& command) {
+            std::cerr
+                << "SXLanguage command reserved for a later engine subsystem: "
+                << command.source
+                << '\n';
+        }
+    );
+
+    const auto scriptPath = projectPath / "main.sxl";
+
+    if (!scriptRuntime.loadFile(scriptPath)) {
+        std::cerr << "SXLanguage error: "
+                  << scriptRuntime.error()
+                  << '\n';
+
+        gameWindow.close();
+        return false;
+    }
+
     initialized = true;
 
     std::cout << "Sao-1X initialized successfully.\n";
     std::cout << "Game: " << properties.gameName << '\n';
+    std::cout << "SXLanguage callbacks: "
+              << scriptRuntime.callbacks().size()
+              << '\n';
 
     return true;
 }
@@ -76,6 +117,10 @@ Project& Engine::project() {
 
 Window& Engine::window() {
     return gameWindow;
+}
+
+SXLanguage& Engine::language() {
+    return scriptRuntime;
 }
 
 }
