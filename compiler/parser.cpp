@@ -63,6 +63,7 @@ bool Parser::parse() {
     hasGame = false;
     hasFramerate = false;
     hasRun = false;
+    gameVariable.clear();
 
     return parseProgram();
 }
@@ -238,6 +239,7 @@ bool Parser::parseGameDeclaration() {
     }
 
     hasGame = true;
+    gameVariable = tokens[position - 1].value;
     return true;
 }
 
@@ -280,6 +282,10 @@ bool Parser::parseFramerateAssignment() {
     }
 
     hasFramerate = true;
+    if (!hasGame || tokens[position - 1].value != gameVariable) {
+        fail("Framerate must reference the declared game.");
+        return false;
+    }
     return true;
 }
 
@@ -314,5 +320,9 @@ bool Parser::parseRunStatement() {
     }
 
     hasRun = true;
+    if (!hasGame || tokens[position - 1].value != gameVariable) {
+        fail("run() must reference the declared game.");
+        return false;
+    }
     return true;
 }
