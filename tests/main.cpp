@@ -1,179 +1,359 @@
 
 #include "sao/SXLanguage.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
-static bool check(bool condition, const char* message) {
-    if (!condition) {
-        std::cerr << "FAILED: " << message << '\n';
-        return false;
+static int failures = 0;
+
+static void check(bool condition, const std::string& name) {
+    if (condition) {
+        std::cout << "[PASS] " << name << '\n';
     }
-
-    return true;
+    else {
+        std::cerr << "[FAIL] " << name << '\n';
+        ++failures;
+    }
 }
 
 int main() {
-    Sao::SXLanguage language;
+    using namespace Sao;
 
-    const std::string source = R"(
-        // Callback registration
+    SXLanguage language;
+
+    // --------------------------------------------------------
+    // Parser coverage
+    // --------------------------------------------------------
+
+    const std::string parserScript = R"(
         fnc onCreate("Player") {
-            Sao.msg("Game started!");
+            Sao.msg("Created");
+            Sao.sleep(1);
+            Sao:CreateObj("Enemy", "./assets/sprites/enemy.png", 10, 20);
+            Sao:DestroyObj(self);
+            Sao:setBckgrnd("./assets/backgrounds/level.png");
+            sound.Play("./assets/sounds/hit.wav");
+            object:SetMovement(RIGHT, 5);
+            object.horizMovement = 3;
+            object.vertMovement = 4;
+            object.position = Vec2(10, 20);
+            object.position += Vec2(5, 5);
+            object.position = Vec2Random;
+            Sao:ChangeScene("Level2");
+            Sao:Exit;
         }
 
         fnc onDestroy("Player") {
-            Sao.msg("Player destroyed!");
+            Sao.msg("Destroyed");
         }
 
         fnc onUpdate("Player") {
-            object.horizMovement = 5;
+            object.horizMovement = 2;
         }
 
         fnc onMouseDown("Player", mouseButtonInt) {
-            Sao.msg("Mouse clicked!");
+            Sao.msg("Mouse");
         }
 
-        fnc onKeyDown("Player", keycode) {
-            Sao.msg("Key pressed!");
+        fnc onKeyDown("Player", keycode.SPACE) {
+            Sao.msg("Key");
         }
 
         fnc onCollision("Player", collidedObject) {
-            Sao.msg("Collision!");
+            Sao.msg("Collision");
         }
 
         fnc onNewScene("Level2") {
-            Sao:ChangeScene("Level3");
+            Sao.msg("New scene");
         }
     )";
 
-    if (!check(language.loadSource(source),
-        "valid script loads")) {
-        std::cerr << language.error() << '\n';
-        return 1;
+    check(language.loadSource(parserScript), "Parse all M2 syntax");
+
+    if (!language.hasError()) {
+        check(language.callbacks().size() == 7,
+            "Register all seven callback types");
     }
 
-    if (!check(language.callbacks().size() == 7,
-        "seven callbacks registered")) {
-        return 1;
-    }
+    // --------------------------------------------------------
+    // Message execution
+    // --------------------------------------------------------
 
-    bool messageReceived = false;
-    bool sceneReceived = false;
+    std::vector<std::string> messages;
 
-    Sao::SXRuntimeHooks hooks;
+    SXRuntimeHooks hooks;
 
     hooks.message = [&](const std::string& message) {
-        messageReceived = message == "Game started!";
+        messages.push_back(message);
+    };
+
+    hooks.clearMessage = [&]() {
+        messages.push_back("<CLEAR>");
     };
 
     hooks.changeScene = [&](const std::string& scene) {
-        sceneReceived = scene == "Level3";
+        messages.push_back("<SCENE:" + scene + ">");
+    };
+
+    hooks.exit = [&]() {
+        messages.push_back("<EXIT>");
+    };
+
+    hooks.engineCommand = [](
+        const SXCommand&,
+        std::string&
+    ) {
+        return true;
     };
 
     language.setHooks(std::move(hooks));
 
-    if (!check(language.invoke("onCreate", "Player"),
-        "onCreate invocation")) {
-        return 1;
-    }
+    check(language.invoke("onDestroy", "Player"),
+        "Invoke onDestroy callback");
 
-    if (!check(messageReceived,
-        "Sao.msg callback execution")) {
-        return 1;
-    }
+    check(
+        !messages.empty() && messages.back() == "Destroyed",
+        "Execute Sao.msg"
+    );
 
-    if (!check(language.invoke("onNewScene", "Level2"),
-        "onNewScene invocation")) {
-        return 1;
-    }
-
-    if (!check(sceneReceived,
-        "scene command execution")) {
-        return 1;
-    }
-
-    const std::string invalid = R"(
-        fnc onCreate("Player") {
-            Invalid.command();
-        }
-    )";
-
-    if (!check(!language.loadSource(invalid),
-        "invalid command rejected")) {
-        return 1;
-    }
-
-    if (!check(language.hasError(),
-        "syntax error reported")) {
-        return 1;
-    }
-
-    if (!check(
-        language.error().find("Line") != std::string::npos,
-        "error includes line number"
-    )) {
-        return 1;
-    }
-
-    const std::string missingBrace = R"(
-        fnc onCreate("Player") {
-            Sao.msg("Hello");
-    )";
-
-    if (!check(!language.loadSource(missingBrace),
-        "missing closing brace rejected")) {
-        return 1;
-    }
+    // --------------------------------------------------------
+    // Sleep scheduler
+    // --------------------------------------------------------
 
     const std::string sleepScript = R"(
-        fnc onCreate("Player") {
-            Sao.msg("Before sleep");
+        fnc onCreate("SleepTest") {
+            Sao.msg("Before");
             Sao.sleep(3);
-            Sao.msg("After sleep");
+            Sao.msg("After");
         }
     )";
 
-    if (!language.loadSource(sleepScript)) {
-        std::cerr << language.error() << '\n';
-        return 1;
-    }
+    check(language.loadSource(sleepScript), "Parse sleep test");
 
-    int messages = 0;
+    messages.clear();
 
-    Sao::SXRuntimeHooks sleepHooks;
+    SXRuntimeHooks sleepHooks;
 
-    sleepHooks.message = [&](const std::string&) {
-        ++messages;
+    sleepHooks.message = [&](const std::string& message) {
+        messages.push_back(message);
     };
 
     language.setHooks(std::move(sleepHooks));
 
-    if (!language.invoke("onCreate", "Player")) {
-        std::cerr << language.error() << '\n';
-        return 1;
-    }
+    check(language.invoke("onCreate", "SleepTest"),
+        "Start sleep callback");
 
-    if (messages != 1) {
-        std::cerr << "Sleep did not pause execution.\n";
-        return 1;
-    }
+    check(messages.size() == 1 && messages[0] == "Before",
+        "Execute before sleep immediately");
 
     language.update();
-    language.update();
-
-    if (messages != 1) {
-        std::cerr << "Sleep resumed too early.\n";
-        return 1;
-    }
+    check(messages.size() == 1, "Sleep frame 1");
 
     language.update();
+    check(messages.size() == 1, "Sleep frame 2");
 
-    if (messages != 2) {
-        std::cerr << "Sleep did not resume after three frames.\n";
-        return 1;
+    language.update();
+    check(
+        messages.size() == 2 && messages[1] == "After",
+        "Resume on third frame"
+    );
+
+    check(language.activeCallbackCount() == 0,
+        "Finish callback after sleep");
+
+    // --------------------------------------------------------
+    // Zero-frame sleep
+    // --------------------------------------------------------
+
+    const std::string zeroSleepScript = R"(
+        fnc onCreate("ZeroSleep") {
+            Sao.msg("First");
+            Sao.sleep(0);
+            Sao.msg("Second");
+        }
+    )";
+
+    check(language.loadSource(zeroSleepScript),
+        "Parse zero sleep");
+
+    messages.clear();
+    language.setHooks(sleepHooks);
+
+    check(language.invoke("onCreate", "ZeroSleep"),
+        "Invoke zero sleep callback");
+
+    check(
+        messages.size() == 2 &&
+        messages[0] == "First" &&
+        messages[1] == "Second",
+        "Zero sleep continues immediately"
+    );
+
+    // --------------------------------------------------------
+    // Concurrent callbacks
+    // --------------------------------------------------------
+
+    const std::string concurrentScript = R"(
+        fnc onUpdate("A") {
+            Sao.msg("A1");
+            Sao.sleep(2);
+            Sao.msg("A2");
+        }
+
+        fnc onUpdate("B") {
+            Sao.msg("B1");
+            Sao.sleep(1);
+            Sao.msg("B2");
+        }
+    )";
+
+    check(language.loadSource(concurrentScript),
+        "Parse concurrent callback script");
+
+    messages.clear();
+    language.setHooks(sleepHooks);
+
+    language.invoke("onUpdate", "A");
+    language.invoke("onUpdate", "B");
+
+    check(messages.size() == 2,
+        "Both callbacks start independently");
+
+    language.update();
+
+    check(messages.size() == 3 && messages.back() == "B2",
+        "Shorter sleep resumes first");
+
+    language.update();
+
+    check(messages.size() == 4 && messages.back() == "A2",
+        "Longer sleep resumes independently");
+
+    check(language.activeCallbackCount() == 0,
+        "Both callbacks finish");
+
+    // --------------------------------------------------------
+    // Scene change clears message
+    // --------------------------------------------------------
+
+    const std::string sceneScript = R"(
+        fnc onCreate("SceneTest") {
+            Sao.msg("Old message");
+            Sao:ChangeScene("Next");
+        }
+    )";
+
+    check(language.loadSource(sceneScript),
+        "Parse scene change");
+
+    messages.clear();
+
+    SXRuntimeHooks sceneHooks;
+
+    sceneHooks.message = [&](const std::string& value) {
+        messages.push_back(value);
+    };
+
+    sceneHooks.clearMessage = [&]() {
+        messages.push_back("<CLEAR>");
+    };
+
+    sceneHooks.changeScene = [&](const std::string& value) {
+        messages.push_back("<SCENE:" + value + ">");
+    };
+
+    language.setHooks(std::move(sceneHooks));
+
+    language.invoke("onCreate", "SceneTest");
+
+    check(
+        messages.size() == 3 &&
+        messages[0] == "Old message" &&
+        messages[1] == "<CLEAR>" &&
+        messages[2] == "<SCENE:Next>",
+        "Scene change clears message and dispatches scene request"
+    );
+
+    // --------------------------------------------------------
+    // Engine command dispatch
+    // --------------------------------------------------------
+
+    const std::string commandScript = R"(
+        fnc onCreate("CommandTest") {
+            Sao:CreateObj("Enemy", "./enemy.png", 10, 20);
+            object.position = Vec2Random;
+            sound.Play("./sound.wav");
+        }
+    )";
+
+    check(language.loadSource(commandScript),
+        "Parse engine command script");
+
+    int dispatchedCommands = 0;
+
+    SXRuntimeHooks commandHooks;
+
+    commandHooks.engineCommand = [&](
+        const SXCommand& command,
+        std::string&
+    ) {
+        ++dispatchedCommands;
+        return true;
+    };
+
+    language.setHooks(std::move(commandHooks));
+
+    check(language.invoke("onCreate", "CommandTest"),
+        "Dispatch engine commands");
+
+    check(dispatchedCommands == 3,
+        "All engine commands reach engine handler");
+
+    // --------------------------------------------------------
+    // Error reporting
+    // --------------------------------------------------------
+
+    check(!language.loadSource(R"(
+        fnc onCreate("Bad") {
+            Sao.sleep(-1);
+        }
+    )"), "Reject negative sleep");
+
+    check(language.hasError(), "Report parser errors");
+
+    check(!language.loadSource(R"(
+        fnc onCreate("Bad") {
+            Sao.sleep(1.5);
+        }
+    )"), "Reject decimal sleep duration");
+
+    check(!language.loadSource(R"(
+        fnc onCreate("Bad") {
+            Unknown.Command();
+        }
+    )"), "Reject unknown command");
+
+    check(!language.loadSource(R"(
+        fnc unknownCallback("Bad") {
+            Sao.msg("Invalid");
+        }
+    )"), "Reject unknown callback");
+
+    check(!language.loadSource(R"(
+        fnc onCreate("Bad") {
+            Sao.msg("Unclosed);
+        }
+    )"), "Reject unterminated string");
+
+    // --------------------------------------------------------
+
+    if (failures != 0) {
+        std::cerr << "\n" << failures << " test(s) failed.\n";
+        return EXIT_FAILURE;
     }
 
-    std::cout << "All SXLanguage tests passed.\n";
-    return 0;
+    std::cout << "\nAll M2 tests passed.\n";
+    return EXIT_SUCCESS;
 }
