@@ -24,6 +24,7 @@ private:
     SXLanguage scriptRuntime;
 
     bool initialized = false;
+    bool started = false;
 };
 
 }
