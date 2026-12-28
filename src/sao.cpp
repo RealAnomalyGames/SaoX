@@ -1,14 +1,14 @@
-#include "sao.h"
+#include <sao.h>
 
 #include <windows.h>
-#include <stdexcept>
-#include <algorithm>
+
 #include <chrono>
 #include <thread>
+#include <stdexcept>
 
 namespace sao {
 
-static const wchar_t* WINDOW_CLASS_NAME = L"SaoXGameWindow";
+static const wchar_t* WINDOW_CLASS_NAME = L"Sao1XGameWindow";
 
 static std::wstring toWide(const std::string& text) {
     if (text.empty()) {
@@ -16,7 +16,9 @@ static std::wstring toWide(const std::string& text) {
     }
 
     int size = MultiByteToWideChar(
-        CP_UTF8, 0, text.c_str(), -1, nullptr, 0
+        CP_UTF8, 0,
+        text.c_str(), -1,
+        nullptr, 0
     );
 
     if (size <= 0) {
@@ -26,110 +28,162 @@ static std::wstring toWide(const std::string& text) {
     std::wstring result(size, L'\0');
 
     MultiByteToWideChar(
-        CP_UTF8, 0, text.c_str(), -1, &result[0], size
+        CP_UTF8, 0,
+        text.c_str(), -1,
+        result.data(), size
     );
 
-    result.resize(size - 1);
+    result.pop_back();
     return result;
 }
 
-static LRESULT CALLBACK windowProcedure(
+static LRESULT CALLBACK SaoWindowProc(
     HWND hwnd,
     UINT message,
     WPARAM wParam,
     LPARAM lParam
 ) {
-    switch (message) {
-    case WM_CLOSE:
-        DestroyWindow(hwnd);
-        return 0;
+    Game* game = reinterpret_cast<Game*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+    );
 
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
+    if (message == WM_NCCREATE) {
+        auto* createInfo =
+            reinterpret_cast<CREATESTRUCTW*>(lParam);
 
-    default:
-        return DefWindowProcW(hwnd, message, wParam, lParam);
-    }
-}
+        game = static_cast<Game*>(createInfo->lpCreateParams);
 
-Game::Game(const std::string& name, int width, int height)
-    : title(name),
-      windowWidth(width),
-      windowHeight(height) {
-
-    if (title.empty()) {
-        throw std::invalid_argument("Game title cannot be empty.");
-    }
-
-    if (windowWidth <= 0 || windowHeight <= 0) {
-        throw std::invalid_argument(
-            "Game window dimensions must be positive."
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_USERDATA,
+            reinterpret_cast<LONG_PTR>(game)
         );
     }
+
+    switch (message) {
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        default:
+            return DefWindowProcW(
+                hwnd,
+                message,
+                wParam,
+                lParam
+            );
+    }
 }
 
-void Game::createWindow() {
+Game::Game(
+    const std::string& title,
+    int width,
+    int height
+)
+    : title_(title),
+      width_(width),
+      height_(height) {
+
+    if (width <= 0 || height <= 0) {
+        throw std::invalid_argument(
+            "Sao-1X: Game dimensions must be positive."
+        );
+    }
+
+    if (framerate <= 0) {
+        framerate = 60;
+    }
+}
+
+Game::~Game() {
+    if (window_) {
+        HWND hwnd = static_cast<HWND>(window_);
+
+        if (IsWindow(hwnd)) {
+            DestroyWindow(hwnd);
+        }
+
+        window_ = nullptr;
+    }
+}
+
+bool Game::createWindow() {
     HINSTANCE instance = GetModuleHandleW(nullptr);
 
-    WNDCLASSEXW windowClass{};
-    windowClass.cbSize = sizeof(WNDCLASSEXW);
-    windowClass.style = CS_HREDRAW | CS_VREDRAW;
-    windowClass.lpfnWndProc = windowProcedure;
-    windowClass.hInstance = instance;
-    windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    windowClass.hbrBackground =
-        reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    windowClass.lpszClassName = WINDOW_CLASS_NAME;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = SaoWindowProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = static_cast<HBRUSH>(
+        GetStockObject(BLACK_BRUSH)
+    );
+    wc.lpszClassName = WINDOW_CLASS_NAME;
 
-    RegisterClassExW(&windowClass);
+    RegisterClassExW(&wc);
 
-    RECT rectangle{
+    RECT rect{
         0,
         0,
-        windowWidth,
-        windowHeight
+        width_,
+        height_
     };
 
     AdjustWindowRect(
-        &rectangle,
+        &rect,
         WS_OVERLAPPEDWINDOW,
         FALSE
     );
 
+    std::wstring wideTitle = toWide(title_);
+
     HWND hwnd = CreateWindowExW(
         0,
         WINDOW_CLASS_NAME,
-        toWide(title).c_str(),
+        wideTitle.c_str(),
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        rectangle.right - rectangle.left,
-        rectangle.bottom - rectangle.top,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
         nullptr,
         nullptr,
         instance,
-        nullptr
+        this
     );
 
     if (!hwnd) {
-        throw std::runtime_error(
-            "Failed to create the Sao-1X game window."
-        );
+        return false;
     }
 
-    windowHandle = hwnd;
+    window_ = hwnd;
 
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
+
+    return true;
 }
 
 void Game::processEvents() {
     MSG message{};
 
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+    while (PeekMessageW(
+        &message,
+        nullptr,
+        0,
+        0,
+        PM_REMOVE
+    )) {
         if (message.message == WM_QUIT) {
-            running = false;
+            running_ = false;
             return;
         }
 
@@ -139,67 +193,71 @@ void Game::processEvents() {
 }
 
 void Game::update() {
-    // M1 establishes the game-loop update stage.
-    // Object and gameplay events are introduced in later milestones.
+    // Sao-1X object and game events will be processed here.
+}
+
+void Game::render() {
+    // Sao-1X rendering will be implemented in M2.
 }
 
 void Game::run() {
-    if (running) {
+    if (running_) {
         return;
     }
 
-    if (framerate <= 0 || framerate > 1000) {
-        throw std::invalid_argument(
-            "Framerate must be between 1 and 1000."
+    if (!createWindow()) {
+        throw std::runtime_error(
+            "Sao-1X: Failed to create the game window."
         );
     }
 
-    createWindow();
-    running = true;
+    if (framerate <= 0) {
+        framerate = 60;
+    }
+
+    running_ = true;
 
     using Clock = std::chrono::steady_clock;
 
     const auto frameDuration =
-        std::chrono::duration<double>(1.0 / framerate);
+        std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(
+                1.0 / static_cast<double>(framerate)
+            )
+        );
 
     auto nextFrame = Clock::now();
 
-    while (running) {
+    while (running_) {
         processEvents();
 
-        if (!running) {
+        if (!running_) {
             break;
         }
 
         update();
+        render();
 
-        nextFrame += std::chrono::duration_cast<Clock::duration>(
-            frameDuration
-        );
+        nextFrame += frameDuration;
 
-        const auto now = Clock::now();
+        auto now = Clock::now();
 
         if (nextFrame > now) {
             std::this_thread::sleep_until(nextFrame);
-        }
-        else {
+        } else {
             nextFrame = now;
         }
     }
 
-    windowHandle = nullptr;
+    running_ = false;
 }
 
 void Game::exit() {
-    if (!running) {
-        return;
-    }
+    running_ = false;
 
-    running = false;
-
-    if (windowHandle) {
+    if (window_) {
         PostMessageW(
-            static_cast<HWND>(windowHandle),
+            static_cast<HWND>(window_),
             WM_CLOSE,
             0,
             0
