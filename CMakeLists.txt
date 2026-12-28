@@ -1,60 +1,61 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(SaoX
-    VERSION 1.0.0
-    DESCRIPTION "Sao-1X Game Development Framework"
-    LANGUAGES CXX
-)
+project(SaoX VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT WIN32)
-    message(FATAL_ERROR "SaoX currently supports Windows only.")
+    message(FATAL_ERROR "Sao-1X M1 currently supports Windows only.")
 endif()
 
-if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "SaoX requires a 64-bit compiler.")
-endif()
-
-add_library(SaoXEngine STATIC
-    engine/src/Engine.cpp
-    engine/src/Project.cpp
-    engine/src/Window.cpp
-    engine/src/SXLanguage.cpp
+add_library(sao_runtime
+    src/sao.cpp
 )
 
-target_include_directories(SaoXEngine PUBLIC
-    engine/include
+target_include_directories(sao_runtime
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-target_compile_definitions(SaoXEngine PUBLIC
-    UNICODE
-    _UNICODE
-    WIN32_LEAN_AND_MEAN
-    NOMINMAX
+target_compile_definitions(sao_runtime
+    PRIVATE
+        UNICODE
+        _UNICODE
 )
 
-target_link_libraries(SaoXEngine PUBLIC
-    user32
-    gdi32
+add_executable(saox_compiler
+    compiler/main.cpp
+    compiler/lexer.cpp
+    compiler/parser.cpp
 )
 
-add_executable(SaoX
-    app/main.cpp
+target_include_directories(saox_compiler
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/compiler
 )
 
-target_link_libraries(SaoX PRIVATE SaoXEngine)
+add_executable(first_game
+    examples/FirstGame/main.cpp
+)
 
-include(CTest)
+target_link_libraries(first_game
+    PRIVATE sao_runtime
+)
 
-if(BUILD_TESTING)
-    add_executable(SaoXTests
-        tests/main.cpp
-    )
+target_compile_definitions(first_game
+    PRIVATE
+        UNICODE
+        _UNICODE
+)
 
-    target_link_libraries(SaoXTests PRIVATE SaoXEngine)
-
-    add_test(NAME SaoXTests COMMAND SaoXTests)
+if(MSVC)
+    target_compile_options(sao_runtime PRIVATE /W4 /permissive-)
+    target_compile_options(saox_compiler PRIVATE /W4 /permissive-)
+    target_compile_options(first_game PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(sao_runtime PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(saox_compiler PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(first_game PRIVATE -Wall -Wextra -Wpedantic)
 endif()
