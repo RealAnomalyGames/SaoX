@@ -370,16 +370,37 @@ bool SXLanguage::parseCommand(SXCommand& command) {
         std::string operation = tokens[tokenPosition++].value;
 
         if (operation == ".") {
-            if (!expect("msg")) return false;
+            if (tokenPosition >= tokens.size()) {
+                setError(command.line, "Expected Sao method.");
+                return false;
+            }
+
+            std::string method = tokens[tokenPosition++].value;
+
             if (!expect("(")) return false;
 
-            std::string message;
+            if (method == "msg") {
+                std::string message;
 
-            if (!expectString(message)) return false;
-            if (!expect(")")) return false;
+                if (!expectString(message)) return false;
+                if (!expect(")")) return false;
 
-            command.type = SXCommandType::Message;
-            command.arguments = {message};
+                command.type = SXCommandType::Message;
+                command.arguments = {message};
+            }
+            else if (method == "sleep") {
+                std::string steps;
+
+                if (!expectNumber(steps)) return false;
+                if (!expect(")")) return false;
+
+                command.type = SXCommandType::Sleep;
+                command.arguments = {steps};
+            }
+            else {
+                setError(command.line, "Unknown Sao method: " + method);
+                return false;
+            }
         }
         else if (operation == ":") {
             if (tokenPosition >= tokens.size()) {
