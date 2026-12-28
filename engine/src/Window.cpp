@@ -1,4 +1,3 @@
-
 #include "sao/Window.hpp"
 
 #include <windows.h>
@@ -11,7 +10,26 @@ LRESULT CALLBACK Window::windowProcedure(
     WPARAM wParam,
     LPARAM lParam
 ) {
+    Window* window = reinterpret_cast<Window*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+    );
+
     switch (message) {
+        case WM_NCCREATE: {
+            auto* createStruct =
+                reinterpret_cast<CREATESTRUCTW*>(lParam);
+
+            SetWindowLongPtrW(
+                hwnd,
+                GWLP_USERDATA,
+                reinterpret_cast<LONG_PTR>(
+                    createStruct->lpCreateParams
+                )
+            );
+
+            return TRUE;
+        }
+
         case WM_CLOSE:
             DestroyWindow(hwnd);
             return 0;
@@ -19,6 +37,49 @@ LRESULT CALLBACK Window::windowProcedure(
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
+
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(hwnd, &paint);
+
+            RECT client{};
+            GetClientRect(hwnd, &client);
+
+            FillRect(
+                dc,
+                &client,
+                reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1)
+            );
+
+            if (window && !window->gameMessage.empty()) {
+                RECT messageRect = client;
+                messageRect.bottom = messageRect.top + 32;
+
+                HBRUSH whiteBrush = CreateSolidBrush(
+                    RGB(255, 255, 255)
+                );
+
+                FillRect(dc, &messageRect, whiteBrush);
+                DeleteObject(whiteBrush);
+
+                SetBkColor(dc, RGB(255, 255, 255));
+                SetTextColor(dc, RGB(0, 0, 0));
+
+                messageRect.left += 10;
+                messageRect.top += 5;
+
+                DrawTextA(
+                    dc,
+                    window->gameMessage.c_str(),
+                    -1,
+                    &messageRect,
+                    DT_LEFT | DT_TOP | DT_SINGLELINE
+                );
+            }
+
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
 
         default:
             return DefWindowProcW(
@@ -49,13 +110,12 @@ bool Window::create(
     windowClass.hbrBackground =
         reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
 
-    RegisterClassW(&windowClass);
-
-    int style = WS_OVERLAPPEDWINDOW;
-
-    if (fullscreen) {
-        style = WS_POPUP;
+    if (!RegisterClassW(&windowClass) &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        return false;
     }
+
+    int style = fullscreen ? WS_POPUP : WS_OVERLAPPEDWINDOW;
 
     RECT rect{0, 0, width, height};
 
@@ -72,7 +132,6 @@ bool Window::create(
     if (fullscreen) {
         x = 0;
         y = 0;
-
         actualWidth = GetSystemMetrics(SM_CXSCREEN);
         actualHeight = GetSystemMetrics(SM_CYSCREEN);
     }
@@ -91,7 +150,7 @@ bool Window::create(
         nullptr,
         nullptr,
         instance,
-        nullptr
+        this
     );
 
     if (!windowHandle) {
@@ -114,6 +173,7 @@ void Window::processMessages() {
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
         if (message.message == WM_QUIT) {
             open = false;
+            windowHandle = nullptr;
             return;
         }
 
@@ -127,16 +187,32 @@ bool Window::isOpen() const {
 }
 
 void Window::close() {
-    if (windowHandle) {
+    if (windowHandle && IsWindow(windowHandle)) {
         DestroyWindow(windowHandle);
-        windowHandle = nullptr;
     }
 
+    windowHandle = nullptr;
     open = false;
 }
 
 HWND Window::handle() const {
     return windowHandle;
+}
+
+void Window::setMessage(const std::string& message) {
+    gameMessage = message;
+
+    if (windowHandle) {
+        InvalidateRect(windowHandle, nullptr, TRUE);
+    }
+}
+
+void Window::clearMessage() {
+    gameMessage.clear();
+
+    if (windowHandle) {
+        InvalidateRect(windowHandle, nullptr, TRUE);
+    }
 }
 
 }
