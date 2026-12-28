@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <windows.h>
@@ -23,12 +22,18 @@ public:
 
     HWND handle() const;
 
+    void setMessage(const std::string& message);
+
+    void clearMessage();
+
 private:
     HWND windowHandle = nullptr;
 
     bool open = false;
 
     bool fullscreenMode = false;
+
+    std::string gameMessage;
 
     static LRESULT CALLBACK windowProcedure(
         HWND hwnd,
