@@ -1,189 +1,20 @@
+
 #include "sao/SXLanguage.hpp"
 
 #include <fstream>
 #include <sstream>
-#include <algorithm>
 #include <cctype>
+#include <algorithm>
 
 namespace Sao {
-
-namespace {
-
-struct CharacterReader {
-    const std::string& source;
-    std::size_t position = 0;
-    std::size_t line = 1;
-
-    bool finished() const {
-        return position >= source.size();
-    }
-
-    char peek() const {
-        if (finished()) return '\0';
-        return source[position];
-    }
-
-    char get() {
-        if (finished()) return '\0';
-
-        char c = source[position++];
-
-        if (c == '\n') {
-            ++line;
-        }
-
-        return c;
-    }
-
-    void skipWhitespace() {
-        while (!finished()) {
-            if (std::isspace(
-                static_cast<unsigned char>(peek())
-            )) {
-                get();
-                continue;
-            }
-
-            if (peek() == '/' &&
-                position + 1 < source.size() &&
-                source[position + 1] == '/') {
-
-                while (!finished() && get() != '\n') {}
-                continue;
-            }
-
-            break;
-        }
-    }
-
-    bool consume(char expected) {
-        skipWhitespace();
-
-        if (peek() != expected) {
-            return false;
-        }
-
-        get();
-        return true;
-    }
-
-    bool consumeWord(const std::string& word) {
-        skipWhitespace();
-
-        if (source.compare(position, word.size(), word) != 0) {
-            return false;
-        }
-
-        std::size_t end = position + word.size();
-
-        if (end < source.size()) {
-            char next = source[end];
-
-            if (std::isalnum(
-                static_cast<unsigned char>(next)
-            ) || next == '_') {
-                return false;
-            }
-        }
-
-        position = end;
-        return true;
-    }
-
-    bool readString(std::string& result) {
-        skipWhitespace();
-
-        if (get() != '"') {
-            return false;
-        }
-
-        result.clear();
-
-        while (!finished()) {
-            char c = get();
-
-            if (c == '"') {
-                return true;
-            }
-
-            if (c == '\\') {
-                if (finished()) return false;
-
-                char escaped = get();
-
-                switch (escaped) {
-                    case 'n': result += '\n'; break;
-                    case 't': result += '\t'; break;
-                    case '"': result += '"'; break;
-                    case '\\': result += '\\'; break;
-                    default: result += escaped; break;
-                }
-            }
-            else {
-                result += c;
-            }
-        }
-
-        return false;
-    }
-
-    bool readIdentifier(std::string& result) {
-        skipWhitespace();
-
-        if (!std::isalpha(
-            static_cast<unsigned char>(peek())
-        ) && peek() != '_') {
-            return false;
-        }
-
-        result.clear();
-
-        while (!finished()) {
-            char c = peek();
-
-            if (!std::isalnum(
-                static_cast<unsigned char>(c)
-            ) && c != '_') {
-                break;
-            }
-
-            result += get();
-        }
-
-        return true;
-    }
-};
-
-bool startsWith(
-    const std::string& value,
-    const std::string& prefix
-) {
-    return value.rfind(prefix, 0) == 0;
-}
-
-std::string trim(const std::string& value) {
-    std::size_t first = value.find_first_not_of(" \t\r\n");
-
-    if (first == std::string::npos) {
-        return {};
-    }
-
-    std::size_t last = value.find_last_not_of(" \t\r\n");
-
-    return value.substr(first, last - first + 1);
-}
-
-}
 
 bool SXLanguage::loadFile(
     const std::filesystem::path& path
 ) {
     std::ifstream file(path);
 
-    if (!file.is_open()) {
-        setError(1, "Unable to open SXLanguage script: " +
-            path.string());
-
+    if (!file) {
+        setError(1, "Could not open script file: " + path.string());
         return false;
     }
 
@@ -194,306 +25,665 @@ bool SXLanguage::loadFile(
 }
 
 bool SXLanguage::loadSource(const std::string& source) {
+    tokens.clear();
     registeredCallbacks.clear();
-    lastError.clear();
 
-    return parse(source);
+    tokenPosition = 0;
+    frameCounter = 0;
+    wakeFrame = 0;
+    sleeping = false;
+    running = false;
+
+    clearError();
+
+    return tokenize(source) && parse();
 }
 
-bool SXLanguage::parse(const std::string& source) {
-    CharacterReader reader{source};
+bool SXLanguage::tokenize(const std::string& source) {
+    std::size_t i = 0;
+    std::size_t line = 1;
 
-    while (!reader.finished()) {
-        reader.skipWhitespace();
+    while (i < source.size()) {
+        char c = source[i];
 
-        if (reader.finished()) break;
-
-        std::size_t callbackLine = reader.line;
-
-        if (!reader.consumeWord("fnc")) {
-            setError(
-                reader.line,
-                "Expected an SXLanguage callback declaration."
-            );
-
-            return false;
-        }
-
-        SXCallback callback;
-        callback.line = callbackLine;
-
-        if (!reader.readIdentifier(callback.name)) {
-            setError(reader.line, "Expected callback name.");
-            return false;
-        }
-
-        const std::vector<std::string> validCallbacks = {
-            "onCreate",
-            "onDestroy",
-            "onUpdate",
-            "onMouseDown",
-            "onKeyDown",
-            "onCollision",
-            "onNewScene"
-        };
-
-        if (std::find(
-            validCallbacks.begin(),
-            validCallbacks.end(),
-            callback.name
-        ) == validCallbacks.end()) {
-            setError(
-                callbackLine,
-                "Unknown callback: " + callback.name
-            );
-
-            return false;
-        }
-
-        if (!reader.consume('(')) {
-            setError(reader.line, "Expected '(' after callback name.");
-            return false;
-        }
-
-        if (!reader.readString(callback.objectName)) {
-            setError(
-                reader.line,
-                "Expected quoted object or scene name."
-            );
-
-            return false;
-        }
-
-        if (reader.consume(',')) {
-            if (!reader.readIdentifier(callback.argument)) {
-                setError(
-                    reader.line,
-                    "Expected callback argument."
-                );
-
-                return false;
-            }
-        }
-
-        if (!reader.consume(')')) {
-            setError(reader.line, "Expected ')' after callback arguments.");
-            return false;
-        }
-
-        if (!reader.consume('{')) {
-            setError(reader.line, "Expected '{' to begin callback body.");
-            return false;
-        }
-
-        bool closed = false;
-
-        while (!reader.finished()) {
-            reader.skipWhitespace();
-
-            if (reader.peek() == '}') {
-                reader.get();
-                closed = true;
-                break;
-            }
-
-            SXCommand command;
-            command.line = reader.line;
-
-            std::string statement;
-            bool inString = false;
-            bool escaped = false;
-
-            while (!reader.finished()) {
-                char c = reader.get();
-
-                if (c == '"' && !escaped) {
-                    inString = !inString;
-                }
-
-                if (c == ';' && !inString) {
-                    break;
-                }
-
-                if (c == '\n' && !inString) {
-                    if (trim(statement).empty()) {
-                        continue;
-                    }
-                }
-
-                if (c == '\\' && !escaped) {
-                    escaped = true;
-                }
-                else {
-                    escaped = false;
-                }
-
-                statement += c;
-            }
-
-            statement = trim(statement);
-
-            if (statement.empty()) {
-                if (reader.finished()) break;
-                continue;
-            }
-
-            command.source = statement;
-
-            if (!validateCommand(command)) {
-                return false;
-            }
-
-            callback.commands.push_back(command);
-        }
-
-        if (!closed) {
-            setError(
-                callbackLine,
-                "Unclosed callback body. Expected '}'."
-            );
-
-            return false;
-        }
-
-        registeredCallbacks.push_back(callback);
-    }
-
-    return true;
-}
-
-bool SXLanguage::validateCommand(
-    const SXCommand& command
-) {
-    const std::string& text = command.source;
-
-    if (startsWith(text, "Sao.msg(") ||
-        startsWith(text, "Sao.sleep(") ||
-        startsWith(text, "Sao:ChangeScene(") ||
-        startsWith(text, "Sao:setBckgrnd(") ||
-        startsWith(text, "Sao:CreateObj(") ||
-        startsWith(text, "Sao:DestroyObj(") ||
-        startsWith(text, "Sao:Exit") ||
-        startsWith(text, "sound.Play(") ||
-        startsWith(text, "object:SetMovement(") ||
-        startsWith(text, "object.horizMovement") ||
-        startsWith(text, "object.vertMovement") ||
-        startsWith(text, "object.position")) {
-        return true;
-    }
-
-    setError(
-        command.line,
-        "Unknown or unsupported SXLanguage command: " + text
-    );
-
-    return false;
-}
-
-bool SXLanguage::invoke(
-    const std::string& callbackName,
-    const std::string& objectName
-) {
-    for (const auto& callback : registeredCallbacks) {
-        if (callback.name != callbackName ||
-            callback.objectName != objectName) {
+        if (c == '\n') {
+            ++line;
+            ++i;
             continue;
         }
 
-        for (const auto& command : callback.commands) {
-            if (!executeCommand(command)) {
-                return false;
-            }
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            ++i;
+            continue;
         }
 
-        return true;
+        if (c == '/' && i + 1 < source.size() &&
+            source[i + 1] == '/') {
+
+            while (i < source.size() && source[i] != '\n') {
+                ++i;
+            }
+
+            continue;
+        }
+
+        if (c == '"') {
+            std::size_t tokenLine = line;
+            ++i;
+
+            std::string value;
+            bool closed = false;
+
+            while (i < source.size()) {
+                char current = source[i++];
+
+                if (current == '"') {
+                    closed = true;
+                    break;
+                }
+
+                if (current == '\n') {
+                    ++line;
+                }
+
+                if (current == '\\' && i < source.size()) {
+                    char escaped = source[i++];
+
+                    switch (escaped) {
+                        case 'n': value += '\n'; break;
+                        case 't': value += '\t'; break;
+                        case '"': value += '"'; break;
+                        case '\\': value += '\\'; break;
+                        default:
+                            value += escaped;
+                            break;
+                    }
+                }
+                else {
+                    value += current;
+                }
+            }
+
+            if (!closed) {
+                setError(tokenLine, "Unterminated string literal.");
+                return false;
+            }
+
+            tokens.push_back({value, tokenLine});
+            tokens.push_back({"<STRING>", tokenLine});
+            continue;
+        }
+
+        if (std::isalpha(static_cast<unsigned char>(c)) ||
+            c == '_') {
+
+            std::size_t start = i;
+
+            while (i < source.size()) {
+                char current = source[i];
+
+                if (!std::isalnum(
+                    static_cast<unsigned char>(current)
+                ) && current != '_') {
+                    break;
+                }
+
+                ++i;
+            }
+
+            tokens.push_back({
+                source.substr(start, i - start),
+                line
+            });
+
+            continue;
+        }
+
+        if (std::isdigit(static_cast<unsigned char>(c)) ||
+            (c == '-' && i + 1 < source.size() &&
+             std::isdigit(static_cast<unsigned char>(source[i + 1])))) {
+
+            std::size_t start = i++;
+
+            while (i < source.size()) {
+                char current = source[i];
+
+                if (!std::isdigit(
+                    static_cast<unsigned char>(current)
+                ) && current != '.') {
+                    break;
+                }
+
+                ++i;
+            }
+
+            tokens.push_back({
+                source.substr(start, i - start),
+                line
+            });
+
+            continue;
+        }
+
+        if (i + 1 < source.size() &&
+            source.substr(i, 2) == "+=") {
+            tokens.push_back({"+=", line});
+            i += 2;
+            continue;
+        }
+
+        tokens.push_back({std::string(1, c), line});
+        ++i;
     }
 
     return true;
 }
 
-bool SXLanguage::executeCommand(
-    const SXCommand& command
+bool SXLanguage::expect(const std::string& value) {
+    if (tokenPosition >= tokens.size()) {
+        setError(
+            tokens.empty() ? 1 : tokens.back().line,
+            "Expected '" + value + "', reached end of file."
+        );
+
+        return false;
+    }
+
+    if (tokens[tokenPosition].value != value) {
+        setError(
+            tokens[tokenPosition].line,
+            "Expected '" + value + "', found '" +
+            tokens[tokenPosition].value + "'."
+        );
+
+        return false;
+    }
+
+    ++tokenPosition;
+    return true;
+}
+
+bool SXLanguage::expectIdentifier(std::string& value) {
+    if (tokenPosition >= tokens.size()) {
+        setError(1, "Expected identifier.");
+        return false;
+    }
+
+    const auto& token = tokens[tokenPosition];
+
+    if (token.value.empty() ||
+        (!std::isalpha(static_cast<unsigned char>(token.value[0])) &&
+         token.value[0] != '_')) {
+        setError(token.line, "Expected identifier.");
+        return false;
+    }
+
+    value = token.value;
+    ++tokenPosition;
+
+    return true;
+}
+
+bool SXLanguage::expectString(std::string& value) {
+    if (tokenPosition + 1 >= tokens.size() ||
+        tokens[tokenPosition + 1].value != "<STRING>") {
+
+        setError(
+            tokenPosition < tokens.size()
+                ? tokens[tokenPosition].line : 1,
+            "Expected quoted string."
+        );
+
+        return false;
+    }
+
+    value = tokens[tokenPosition].value;
+    tokenPosition += 2;
+
+    return true;
+}
+
+bool SXLanguage::expectNumber(std::string& value) {
+    if (tokenPosition >= tokens.size()) {
+        setError(1, "Expected number.");
+        return false;
+    }
+
+    const auto& token = tokens[tokenPosition];
+
+    if (token.value.empty() ||
+        (!std::isdigit(static_cast<unsigned char>(token.value[0])) &&
+         token.value[0] != '-')) {
+        setError(token.line, "Expected numeric value.");
+        return false;
+    }
+
+    value = token.value;
+    ++tokenPosition;
+
+    return true;
+}
+
+bool SXLanguage::parse() {
+    while (tokenPosition < tokens.size()) {
+        if (!parseCallback()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SXLanguage::parseCallback() {
+    SXCallback callback;
+
+    if (!expect("fnc")) {
+        return false;
+    }
+
+    callback.line = tokens[tokenPosition - 1].line;
+
+    if (!expectIdentifier(callback.name)) {
+        return false;
+    }
+
+    const std::vector<std::string> validCallbacks = {
+        "onCreate",
+        "onDestroy",
+        "onUpdate",
+        "onMouseDown",
+        "onKeyDown",
+        "onCollision",
+        "onNewScene"
+    };
+
+    if (std::find(
+        validCallbacks.begin(),
+        validCallbacks.end(),
+        callback.name
+    ) == validCallbacks.end()) {
+        setError(callback.line, "Unknown callback: " + callback.name);
+        return false;
+    }
+
+    if (!expect("(")) return false;
+
+    if (!expectString(callback.target)) return false;
+
+    if (tokenPosition < tokens.size() &&
+        tokens[tokenPosition].value == ",") {
+
+        ++tokenPosition;
+
+        std::string argument;
+
+        if (!expectIdentifier(argument)) {
+            return false;
+        }
+
+        if (callback.name == "onMouseDown" &&
+            argument != "mouseButtonInt") {
+            setError(callback.line,
+                "onMouseDown expects mouseButtonInt.");
+            return false;
+        }
+
+        if (callback.name == "onKeyDown" &&
+            argument != "keycode") {
+            setError(callback.line,
+                "onKeyDown expects keycode.");
+            return false;
+        }
+
+        if (callback.name == "onCollision" &&
+            argument != "collidedObject") {
+            setError(callback.line,
+                "onCollision expects collidedObject.");
+            return false;
+        }
+    }
+
+    if (!expect(")")) return false;
+    if (!expect("{")) return false;
+
+    while (tokenPosition < tokens.size() &&
+           tokens[tokenPosition].value != "}") {
+
+        SXCommand command;
+
+        if (!parseCommand(command)) {
+            return false;
+        }
+
+        callback.commands.push_back(command);
+    }
+
+    if (!expect("}")) return false;
+
+    registeredCallbacks.push_back(std::move(callback));
+    return true;
+}
+
+bool SXLanguage::parseCommand(SXCommand& command) {
+    if (tokenPosition >= tokens.size()) {
+        setError(1, "Expected command.");
+        return false;
+    }
+
+    command.line = tokens[tokenPosition].line;
+
+    std::string first = tokens[tokenPosition++].value;
+
+    if (first == "Sao") {
+        if (tokenPosition >= tokens.size()) {
+            setError(command.line, "Incomplete Sao command.");
+            return false;
+        }
+
+        std::string operation = tokens[tokenPosition++].value;
+
+        if (operation == ".") {
+            if (!expect("msg")) return false;
+            if (!expect("(")) return false;
+
+            std::string message;
+
+            if (!expectString(message)) return false;
+            if (!expect(")")) return false;
+
+            command.type = SXCommandType::Message;
+            command.arguments = {message};
+        }
+        else if (operation == ":") {
+            if (tokenPosition >= tokens.size()) {
+                setError(command.line, "Expected Sao command.");
+                return false;
+            }
+
+            std::string name = tokens[tokenPosition++].value;
+
+            if (name == "Exit") {
+                command.type = SXCommandType::Exit;
+            }
+            else if (name == "ChangeScene") {
+                if (!expect("(")) return false;
+
+                std::string scene;
+
+                if (!expectString(scene)) return false;
+                if (!expect(")")) return false;
+
+                command.type = SXCommandType::ChangeScene;
+                command.arguments = {scene};
+            }
+            else if (name == "CreateObj") {
+                if (!expect("(")) return false;
+
+                std::string object;
+                std::string image;
+                std::string x;
+                std::string y;
+
+                if (!expectString(object)) return false;
+                if (!expect(",")) return false;
+                if (!expectString(image)) return false;
+                if (!expect(",")) return false;
+                if (!expectNumber(x)) return false;
+                if (!expect(",")) return false;
+                if (!expectNumber(y)) return false;
+
+                command.type = SXCommandType::CreateObject;
+                command.arguments = {object, image, x, y};
+
+                while (tokenPosition < tokens.size() &&
+                       tokens[tokenPosition].value != ")") {
+                    ++tokenPosition;
+                }
+
+                if (!expect(")")) return false;
+            }
+            else if (name == "DestroyObj") {
+                if (!expect("(")) return false;
+
+                std::string target;
+
+                if (tokenPosition < tokens.size() &&
+                    tokens[tokenPosition].value == "self") {
+                    target = "self";
+                    ++tokenPosition;
+                }
+                else if (!expectString(target)) {
+                    return false;
+                }
+
+                if (!expect(")")) return false;
+
+                command.type = SXCommandType::DestroyObject;
+                command.arguments = {target};
+            }
+            else if (name == "setBckgrnd") {
+                if (!expect("(")) return false;
+
+                std::string image;
+
+                if (!expectString(image)) return false;
+                if (!expect(")")) return false;
+
+                command.type = SXCommandType::SetBackground;
+                command.arguments = {image};
+            }
+            else {
+                setError(command.line, "Unknown Sao command: " + name);
+                return false;
+            }
+        }
+        else {
+            setError(command.line, "Expected '.' or ':' after Sao.");
+            return false;
+        }
+    }
+    else if (first == "sound") {
+        if (!expect(".")) return false;
+        if (!expect("Play")) return false;
+        if (!expect("(")) return false;
+
+        std::string audio;
+
+        if (!expectString(audio)) return false;
+        if (!expect(")")) return false;
+
+        command.type = SXCommandType::PlaySound;
+        command.arguments = {audio};
+    }
+    else if (first == "object") {
+        if (tokenPosition >= tokens.size()) {
+            setError(command.line, "Incomplete object command.");
+            return false;
+        }
+
+        std::string operation = tokens[tokenPosition++].value;
+
+        if (operation == ":") {
+            if (!expect("SetMovement")) return false;
+            if (!expect("(")) return false;
+
+            std::string direction;
+            std::string speed;
+
+            if (!expectIdentifier(direction)) return false;
+            if (!expect(",")) return false;
+            if (!expectNumber(speed)) return false;
+
+            command.type = SXCommandType::SetMovement;
+            command.arguments = {direction, speed};
+
+            while (tokenPosition < tokens.size() &&
+                   tokens[tokenPosition].value != ")") {
+                ++tokenPosition;
+            }
+
+            if (!expect(")")) return false;
+        }
+        else if (operation == ".") {
+            if (tokenPosition >= tokens.size()) {
+                setError(command.line, "Expected object property.");
+                return false;
+            }
+
+            std::string property = tokens[tokenPosition++].value;
+
+            if (!expect("=")) return false;
+
+            std::string value;
+
+            if (!expectNumber(value)) return false;
+
+            if (property == "horizMovement") {
+                command.type = SXCommandType::SetHorizontalMovement;
+            }
+            else if (property == "vertMovement") {
+                command.type = SXCommandType::SetVerticalMovement;
+            }
+            else {
+                setError(command.line, "Unsupported object property.");
+                return false;
+            }
+
+            command.arguments = {value};
+        }
+        else {
+            setError(command.line, "Invalid object command.");
+            return false;
+        }
+    }
+    else {
+        setError(command.line, "Unknown command: " + first);
+        return false;
+    }
+
+    if (!expect(";")) {
+        return false;
+    }
+
+    return true;
+}
+
+bool SXLanguage::invoke(
+    const std::string& callback,
+    const std::string& target
 ) {
-    const std::string& text = command.source;
+    clearError();
 
-    if (startsWith(text, "Sao.msg(")) {
-        std::size_t first = text.find('"');
-        std::size_t last = text.rfind('"');
-
-        if (first == std::string::npos ||
-            last == first) {
-            setError(command.line, "Invalid Sao.msg() argument.");
-            return false;
+    for (std::size_t i = 0; i < registeredCallbacks.size(); ++i) {
+        if (registeredCallbacks[i].name != callback ||
+            registeredCallbacks[i].target != target) {
+            continue;
         }
 
-        std::string message = text.substr(
-            first + 1,
-            last - first - 1
-        );
+        activeCallback = i;
+        activeCommand = 0;
+        running = true;
+        sleeping = false;
 
-        if (messageHandler) {
-            messageHandler(message);
-        }
-
-        return true;
+        update();
+        return !hasError();
     }
 
-    if (startsWith(text, "Sao:ChangeScene(")) {
-        std::size_t first = text.find('"');
-        std::size_t last = text.rfind('"');
+    return true;
+}
 
-        if (first == std::string::npos || last == first) {
-            setError(command.line, "Invalid scene name.");
-            return false;
-        }
+void SXLanguage::update() {
+    ++frameCounter;
 
-        std::string scene = text.substr(
-            first + 1,
-            last - first - 1
-        );
-
-        if (sceneHandler) {
-            sceneHandler(scene);
-        }
-
-        return true;
+    if (!running) {
+        return;
     }
 
-    if (startsWith(text, "Sao:Exit")) {
-        if (exitHandler) {
-            exitHandler();
+    if (sleeping) {
+        if (frameCounter < wakeFrame) {
+            return;
         }
 
-        return true;
+        sleeping = false;
     }
 
-    if (commandHandler) {
-        commandHandler(command);
-        return true;
+    while (running) {
+        const auto& commands =
+            registeredCallbacks[activeCallback].commands;
+
+        if (activeCommand >= commands.size()) {
+            running = false;
+            return;
+        }
+
+        const SXCommand& command = commands[activeCommand++];
+
+        if (!execute(command)) {
+            running = false;
+            return;
+        }
+
+        if (sleeping) {
+            return;
+        }
     }
-
-    setError(
-        command.line,
-        "The engine has not connected this command yet: " + text
-    );
-
-    return false;
 }
 
-void SXLanguage::setMessageHandler(MessageHandler handler) {
-    messageHandler = std::move(handler);
+bool SXLanguage::execute(const SXCommand& command) {
+    switch (command.type) {
+        case SXCommandType::Message:
+            if (hooks.message) {
+                hooks.message(command.arguments[0]);
+            }
+            return true;
+
+        case SXCommandType::ChangeScene:
+            if (hooks.changeScene) {
+                hooks.changeScene(command.arguments[0]);
+            }
+            return true;
+
+        case SXCommandType::Exit:
+            running = false;
+
+            if (hooks.exit) {
+                hooks.exit();
+            }
+
+            return true;
+
+        case SXCommandType::Sleep: {
+            std::uint64_t steps = 0;
+
+            try {
+                steps = std::stoull(command.arguments[0]);
+            }
+            catch (...) {
+                setError(command.line, "Invalid sleep duration.");
+                return false;
+            }
+
+            wakeFrame = frameCounter + steps;
+            sleeping = true;
+            return true;
+        }
+
+        default:
+            if (!hooks.engineCommand) {
+                setError(
+                    command.line,
+                    "Engine command handler is not connected."
+                );
+                return false;
+            }
+
+            hooks.engineCommand(command);
+            return true;
+    }
 }
 
-void SXLanguage::setSceneHandler(SceneHandler handler) {
-    sceneHandler = std::move(handler);
-}
-
-void SXLanguage::setExitHandler(ExitHandler handler) {
-    exitHandler = std::move(handler);
-}
-
-void SXLanguage::setCommandHandler(CommandHandler handler) {
-    commandHandler = std::move(handler);
+void SXLanguage::setHooks(SXRuntimeHooks newHooks) {
+    hooks = std::move(newHooks);
 }
 
 const std::vector<SXCallback>& SXLanguage::callbacks() const {
@@ -508,11 +698,16 @@ bool SXLanguage::hasError() const {
     return !lastError.empty();
 }
 
+void SXLanguage::clearError() {
+    lastError.clear();
+}
+
 void SXLanguage::setError(
     std::size_t line,
     const std::string& message
 ) {
-    lastError = "Line " + std::to_string(line) + ": " + message;
+    lastError =
+        "Line " + std::to_string(line) + ": " + message;
 }
 
 }
