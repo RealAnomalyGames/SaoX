@@ -231,12 +231,33 @@ int main() {
     check(language.loadSource(exitScript), "Parse exit command");
 
     messages.clear();
-    language.setHooks(hooks);
 
-    check(language.invoke("onCreate", "ExitTest"), "Invoke exit callback");
+    bool exitCalled = false;
 
-    check(messages.size() == 1 && messages[0] == "Before exit",
-          "Exit stops callback execution");
+    SXRuntimeHooks exitHooks;
+
+    exitHooks.message = [&](const std::string& value) {
+        messages.push_back(value);
+    };
+
+    exitHooks.exit = [&]() {
+        exitCalled = true;
+        messages.push_back("<EXIT>");
+    };
+
+    language.setHooks(exitHooks);
+
+    check(language.invoke("onCreate", "ExitTest"),
+          "Invoke exit callback");
+
+    check(exitCalled, "Exit hook is called");
+
+    check(
+        messages.size() == 2 &&
+        messages[0] == "Before exit" &&
+        messages[1] == "<EXIT>",
+        "Exit stops callback execution"
+    );
 
     // Engine command dispatch.
     const std::string commandScript = R"(
