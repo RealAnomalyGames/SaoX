@@ -18,6 +18,7 @@ private:
 
     std::size_t position = 0;
     std::string error;
+    std::string gameVariable;
 
     const Token& current() const;
     const Token& peek(std::size_t offset = 1) const;
