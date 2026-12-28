@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -53,8 +52,6 @@ struct SXRuntimeHooks {
     std::function<void()> clearMessage;
     std::function<void(const std::string&)> changeScene;
     std::function<void()> exit;
-
-    // Returns false when the engine cannot execute the command.
     std::function<bool(const SXCommand&, std::string&)> engineCommand;
 };
 
@@ -64,21 +61,17 @@ public:
 
     bool loadFile(const std::filesystem::path& path);
     bool loadSource(const std::string& source);
-
     void setHooks(SXRuntimeHooks hooks);
 
-    // Invokes all matching callbacks. The target is the object or scene name.
     bool invoke(
         const std::string& callbackName,
         const std::string& target,
         const std::string& eventArgument = ""
     );
 
-    // Call once per game frame. Sleeping callbacks resume automatically.
     void update();
 
     const std::vector<SXCallback>& callbacks() const;
-
     const std::string& error() const;
     bool hasError() const;
     void clearError();
@@ -97,18 +90,17 @@ private:
         std::size_t callbackIndex = 0;
         std::size_t commandIndex = 0;
         std::uint64_t wakeFrame = 0;
-        std::string eventArgument;
         bool sleeping = false;
+        bool finished = false;
     };
 
     std::vector<Token> tokens;
     std::size_t tokenPosition = 0;
 
     std::vector<SXCallback> registeredCallbacks;
-    std::deque<Execution> executions;
+    std::vector<Execution> executions;
 
     SXRuntimeHooks hooks;
-
     std::filesystem::path sourcePath;
     std::string lastError;
 
