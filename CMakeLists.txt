@@ -14,6 +14,11 @@ add_library(sao_runtime
     src/sao.cpp
 )
 
+target_link_libraries(sao_runtime
+    PUBLIC
+        user32
+)
+
 target_include_directories(sao_runtime
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
