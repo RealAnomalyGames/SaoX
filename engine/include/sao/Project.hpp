@@ -17,6 +17,7 @@ struct ProjectProperties {
 
     int windowWidth = 640;
     int windowHeight = 480;
+    int stepsPerSecond = 30;
     bool isFullscreen = false;
 };
 
