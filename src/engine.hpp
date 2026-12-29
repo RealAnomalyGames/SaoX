@@ -9,6 +9,8 @@ struct GameConfig
     int framerate = 60;
 };
 
+class LuaRuntime;
+
 class Engine
 {
 public:
@@ -19,11 +21,17 @@ public:
     Engine& operator=(const Engine&) = delete;
 
     bool initialize();
-    int run();
+    int run(LuaRuntime& runtime);
+
+    void setWidth(int width);
+    void setHeight(int height);
+    void setFramerate(int framerate);
+
+    SDL_Renderer* renderer() const;
 
 private:
     void processEvents();
-    void render();
+    void render(LuaRuntime& runtime);
 
     GameConfig config_;
 
