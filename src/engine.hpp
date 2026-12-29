@@ -29,6 +29,10 @@ public:
 
     SDL_Renderer* renderer() const;
 
+    bool keyDown(SDL_Scancode key) const;
+    bool mouseDown(Uint8 button) const;
+    void mousePosition(float& x, float& y) const;
+
 private:
     void processEvents();
     void render(LuaRuntime& runtime);
