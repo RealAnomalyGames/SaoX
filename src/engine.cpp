@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include "lua_runtime.hpp"
 
+#include <algorithm>
 #include <iostream>
 
 Engine::Engine(const GameConfig& config)
@@ -31,7 +32,6 @@ bool Engine::initialize()
     {
         std::cerr << "Sao-1X: SDL3 initialization failed: "
                   << SDL_GetError() << '\n';
-
         return false;
     }
 
@@ -46,7 +46,6 @@ bool Engine::initialize()
     {
         std::cerr << "Sao-1X: Window creation failed: "
                   << SDL_GetError() << '\n';
-
         return false;
     }
 
@@ -62,7 +61,6 @@ bool Engine::initialize()
     {
         std::cerr << "Sao-1X: Renderer creation failed: "
                   << SDL_GetError() << '\n';
-
         return false;
     }
 
@@ -84,9 +82,7 @@ void Engine::setWidth(int width)
     config_.width = width;
 
     if (window_)
-    {
         SDL_SetWindowSize(window_, config_.width, config_.height);
-    }
 }
 
 void Engine::setHeight(int height)
@@ -94,14 +90,12 @@ void Engine::setHeight(int height)
     config_.height = height;
 
     if (window_)
-    {
         SDL_SetWindowSize(window_, config_.width, config_.height);
-    }
 }
 
 void Engine::setFramerate(int framerate)
 {
-    config_.framerate = framerate;
+    config_.framerate = std::max(1, framerate);
 }
 
 SDL_Renderer* Engine::renderer() const
@@ -116,9 +110,7 @@ void Engine::processEvents()
     while (SDL_PollEvent(&event))
     {
         if (event.type == SDL_EVENT_QUIT)
-        {
             running_ = false;
-        }
 
         if (event.type == SDL_EVENT_KEY_DOWN &&
             event.key.key == SDLK_ESCAPE)
@@ -140,13 +132,20 @@ void Engine::render(LuaRuntime& runtime)
 
     SDL_RenderClear(renderer_);
 
-    runtime.render(renderer_, config_.width, config_.height);
+    runtime.render(
+        renderer_,
+        config_.width,
+        config_.height
+    );
 
     SDL_RenderPresent(renderer_);
 }
 
 int Engine::run(LuaRuntime& runtime)
 {
+    Uint64 previousCounter = SDL_GetPerformanceCounter();
+    const Uint64 frequency = SDL_GetPerformanceFrequency();
+
     while (running_)
     {
         const Uint64 frameStart = SDL_GetPerformanceCounter();
@@ -154,14 +153,19 @@ int Engine::run(LuaRuntime& runtime)
         processEvents();
 
         if (!running_)
-        {
             break;
-        }
+
+        const double deltaTime =
+            static_cast<double>(frameStart - previousCounter) /
+            static_cast<double>(frequency);
+
+        previousCounter = frameStart;
+
+        runtime.update(deltaTime);
 
         render(runtime);
 
         const Uint64 frameEnd = SDL_GetPerformanceCounter();
-        const Uint64 frequency = SDL_GetPerformanceFrequency();
 
         const double elapsed =
             static_cast<double>(frameEnd - frameStart) /
