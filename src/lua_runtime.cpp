@@ -4,8 +4,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
-#include <sstream>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 LuaRuntime::LuaRuntime(GameConfig& config, Engine& engine)
     : config_(config), engine_(engine)
@@ -29,6 +30,19 @@ LuaRuntime::~LuaRuntime()
         release(objectMouseCallbacks_);
         release(collisionCallbacks_);
         release(sceneEnterCallbacks_);
+
+        if (gameStartCallback_ != LUA_NOREF)
+            luaL_unref(state_, LUA_REGISTRYINDEX, gameStartCallback_);
+
+        for (auto& task : tasks_)
+        {
+            if (task.threadReference != LUA_NOREF)
+                luaL_unref(
+                    state_,
+                    LUA_REGISTRYINDEX,
+                    task.threadReference
+                );
+        }
 
         lua_close(state_);
         state_ = nullptr;
@@ -82,6 +96,7 @@ void LuaRuntime::registerGameFunctions()
     add("width", setWidth);
     add("height", setHeight);
     add("framerate", setFramerate);
+    add("on_start", registerGameStart);
     add("wait", waitFrames);
     add("end", endGame);
 
@@ -163,39 +178,76 @@ void LuaRuntime::registerInputFunctions()
 int LuaRuntime::setWidth(lua_State* state)
 {
     auto* runtime = getRuntime(state);
-    int value = static_cast<int>(luaL_checkinteger(state, 1));
+
+    int value = static_cast<int>(
+        luaL_checkinteger(state, 1)
+    );
 
     if (value < 1 || value > 16384)
         return luaL_error(state, "Invalid game width.");
 
     runtime->config_.width = value;
     runtime->engine_.setWidth(value);
+
     return 0;
 }
 
 int LuaRuntime::setHeight(lua_State* state)
 {
     auto* runtime = getRuntime(state);
-    int value = static_cast<int>(luaL_checkinteger(state, 1));
+
+    int value = static_cast<int>(
+        luaL_checkinteger(state, 1)
+    );
 
     if (value < 1 || value > 16384)
         return luaL_error(state, "Invalid game height.");
 
     runtime->config_.height = value;
     runtime->engine_.setHeight(value);
+
     return 0;
 }
 
 int LuaRuntime::setFramerate(lua_State* state)
 {
     auto* runtime = getRuntime(state);
-    int value = static_cast<int>(luaL_checkinteger(state, 1));
+
+    int value = static_cast<int>(
+        luaL_checkinteger(state, 1)
+    );
 
     if (value < 1 || value > 1000)
         return luaL_error(state, "Invalid game framerate.");
 
     runtime->config_.framerate = value;
     runtime->engine_.setFramerate(value);
+
+    return 0;
+}
+
+int LuaRuntime::registerGameStart(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+
+    luaL_checktype(state, 1, LUA_TFUNCTION);
+
+    if (runtime->gameStartCallback_ != LUA_NOREF)
+    {
+        luaL_unref(
+            state,
+            LUA_REGISTRYINDEX,
+            runtime->gameStartCallback_
+        );
+    }
+
+    lua_pushvalue(state, 1);
+
+    runtime->gameStartCallback_ = luaL_ref(
+        state,
+        LUA_REGISTRYINDEX
+    );
+
     return 0;
 }
 
@@ -213,18 +265,23 @@ SDL_Texture* LuaRuntime::loadImage(const std::string& path)
 
     if (!texture)
     {
-        std::cerr << "Sao-1X: Failed to load image "
-                  << path << ": " << SDL_GetError() << '\n';
+        std::cerr
+            << "Sao-1X: Failed to load image "
+            << path << ": "
+            << SDL_GetError() << '\n';
+
         return nullptr;
     }
 
     imageCache_[path] = texture;
+
     return texture;
 }
 
 int LuaRuntime::createObjectType(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* name = luaL_checkstring(state, 1);
 
     if (runtime->objectTypes_.count(name))
@@ -233,7 +290,11 @@ int LuaRuntime::createObjectType(lua_State* state)
     ObjectType type;
     type.name = name;
 
-    runtime->objectTypes_.emplace(name, std::move(type));
+    runtime->objectTypes_.emplace(
+        name,
+        std::move(type)
+    );
+
     return 0;
 }
 
@@ -255,55 +316,8 @@ int LuaRuntime::setObjectImage(lua_State* state)
         return luaL_error(state, "Could not load object image.");
 
     found->second.image = texture;
+
     return 0;
-}
-
-void LuaRuntime::callCallback(int reference)
-{
-    if (!state_ || reference == LUA_NOREF)
-        return;
-
-    lua_rawgeti(state_, LUA_REGISTRYINDEX, reference);
-
-    if (lua_pcall(state_, 0, 0, 0) != LUA_OK)
-    {
-        std::cerr << "Sao-1X Lua Callback Error: "
-                  << lua_tostring(state_, -1) << '\n';
-        lua_pop(state_, 1);
-    }
-}
-
-void LuaRuntime::callObjectCallback(
-    int reference,
-    ObjectInstance* instance
-)
-{
-    if (!state_ || reference == LUA_NOREF || !instance)
-        return;
-
-    lua_rawgeti(state_, LUA_REGISTRYINDEX, reference);
-
-    // The callback receives a self table. It contains no public ID.
-    lua_newtable(state_);
-
-    lua_pushlightuserdata(state_, instance);
-    lua_setfield(state_, -2, "_instance");
-
-    lua_pushstring(state_, instance->type.c_str());
-    lua_setfield(state_, -2, "type");
-
-    lua_pushnumber(state_, instance->x);
-    lua_setfield(state_, -2, "x");
-
-    lua_pushnumber(state_, instance->y);
-    lua_setfield(state_, -2, "y");
-
-    if (lua_pcall(state_, 1, 0, 0) != LUA_OK)
-    {
-        std::cerr << "Sao-1X Lua Callback Error: "
-                  << lua_tostring(state_, -1) << '\n';
-        lua_pop(state_, 1);
-    }
 }
 
 ObjectInstance* LuaRuntime::resolveObject(
@@ -311,27 +325,23 @@ ObjectInstance* LuaRuntime::resolveObject(
     int index
 )
 {
-    auto* runtime = getRuntime(state);
+    if (!lua_istable(state, index))
+        return nullptr;
 
-    if (lua_istable(state, index))
-    {
-        lua_getfield(state, index, "_instance");
+    lua_getfield(state, index, "_instance");
 
-        auto* instance = static_cast<ObjectInstance*>(
-            lua_touserdata(state, -1)
-        );
+    auto* instance = static_cast<ObjectInstance*>(
+        lua_touserdata(state, -1)
+    );
 
-        lua_pop(state, 1);
-        return instance;
-    }
+    lua_pop(state, 1);
 
-    if (lua_isstring(state, index))
-        return runtime->findFirstObject(lua_tostring(state, index));
-
-    return nullptr;
+    return instance;
 }
 
-ObjectInstance* LuaRuntime::findFirstObject(const std::string& type)
+ObjectInstance* LuaRuntime::findFirstObject(
+    const std::string& type
+)
 {
     for (auto& instance : objects_)
     {
@@ -347,10 +357,18 @@ int LuaRuntime::spawnObject(lua_State* state)
     auto* runtime = getRuntime(state);
 
     const char* type = luaL_checkstring(state, 1);
-    float x = static_cast<float>(luaL_checknumber(state, 2));
-    float y = static_cast<float>(luaL_checknumber(state, 3));
 
-    if (!runtime->objectTypes_.count(type))
+    float x = static_cast<float>(
+        luaL_checknumber(state, 2)
+    );
+
+    float y = static_cast<float>(
+        luaL_checknumber(state, 3)
+    );
+
+    auto found = runtime->objectTypes_.find(type);
+
+    if (found == runtime->objectTypes_.end())
         return luaL_error(state, "Object type does not exist.");
 
     if (runtime->currentScene_.empty())
@@ -362,12 +380,10 @@ int LuaRuntime::spawnObject(lua_State* state)
 
     ObjectInstance* instance = &runtime->objects_.back();
 
-    auto image = runtime->objectTypes_[type].image;
-
-    if (image)
+    if (found->second.image)
     {
         SDL_GetTextureSize(
-            image,
+            found->second.image,
             &instance->width,
             &instance->height
         );
@@ -376,7 +392,12 @@ int LuaRuntime::spawnObject(lua_State* state)
     auto callback = runtime->objectCreateCallbacks_.find(type);
 
     if (callback != runtime->objectCreateCallbacks_.end())
-        runtime->callObjectCallback(callback->second, instance);
+    {
+        runtime->callObjectCallback(
+            callback->second,
+            instance
+        );
+    }
 
     return 0;
 }
@@ -391,7 +412,12 @@ void LuaRuntime::destroyInstance(ObjectInstance* instance)
     auto callback = objectDestroyCallbacks_.find(instance->type);
 
     if (callback != objectDestroyCallbacks_.end())
-        callObjectCallback(callback->second, instance);
+    {
+        callObjectCallback(
+            callback->second,
+            instance
+        );
+    }
 }
 
 int LuaRuntime::destroyObject(lua_State* state)
@@ -400,18 +426,25 @@ int LuaRuntime::destroyObject(lua_State* state)
 
     if (lua_istable(state, 1))
     {
-        runtime->destroyInstance(runtime->resolveObject(state, 1));
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
+        runtime->destroyInstance(
+            runtime->resolveObject(state, 1)
+        );
 
-        for (auto& instance : runtime->objects_)
-        {
-            if (instance.type == type && !instance.destroyed)
-                runtime->destroyInstance(&instance);
-        }
+        return 0;
     }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    std::vector<ObjectInstance*> matches;
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            matches.push_back(&instance);
+    }
+
+    for (auto* instance : matches)
+        runtime->destroyInstance(instance);
 
     return 0;
 }
@@ -420,30 +453,35 @@ int LuaRuntime::moveObject(lua_State* state)
 {
     auto* runtime = getRuntime(state);
 
-    ObjectInstance* instance = runtime->resolveObject(state, 1);
+    float x = static_cast<float>(
+        luaL_checknumber(state, 2)
+    );
 
-    float x = static_cast<float>(luaL_checknumber(state, 2));
-    float y = static_cast<float>(luaL_checknumber(state, 3));
+    float y = static_cast<float>(
+        luaL_checknumber(state, 3)
+    );
 
     if (lua_istable(state, 1))
     {
+        auto* instance = runtime->resolveObject(state, 1);
+
         if (instance && !instance->destroyed)
         {
-            instance->x += x;
-            instance->y += y;
+            instance->x += x * instance->horizontalDirection;
+            instance->y += y * instance->verticalDirection;
         }
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
 
-        for (auto& object : runtime->objects_)
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
         {
-            if (object.type == type && !object.destroyed)
-            {
-                object.x += x;
-                object.y += y;
-            }
+            instance.x += x * instance.horizontalDirection;
+            instance.y += y * instance.verticalDirection;
         }
     }
 
@@ -453,22 +491,27 @@ int LuaRuntime::moveObject(lua_State* state)
 int LuaRuntime::moveHorizontal(lua_State* state)
 {
     auto* runtime = getRuntime(state);
-    float amount = static_cast<float>(luaL_checknumber(state, 2));
+
+    float amount = static_cast<float>(
+        luaL_checknumber(state, 2)
+    );
 
     if (lua_istable(state, 1))
     {
         auto* instance = runtime->resolveObject(state, 1);
 
         if (instance && !instance->destroyed)
-            instance->x += amount;
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
+            instance->x += amount * instance->horizontalDirection;
 
-        for (auto& instance : runtime->objects_)
-            if (instance.type == type && !instance.destroyed)
-                instance.x += amount;
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            instance.x += amount * instance.horizontalDirection;
     }
 
     return 0;
@@ -477,22 +520,27 @@ int LuaRuntime::moveHorizontal(lua_State* state)
 int LuaRuntime::moveVertical(lua_State* state)
 {
     auto* runtime = getRuntime(state);
-    float amount = static_cast<float>(luaL_checknumber(state, 2));
+
+    float amount = static_cast<float>(
+        luaL_checknumber(state, 2)
+    );
 
     if (lua_istable(state, 1))
     {
         auto* instance = runtime->resolveObject(state, 1);
 
         if (instance && !instance->destroyed)
-            instance->y += amount;
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
+            instance->y += amount * instance->verticalDirection;
 
-        for (auto& instance : runtime->objects_)
-            if (instance.type == type && !instance.destroyed)
-                instance.y += amount;
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            instance.y += amount * instance.verticalDirection;
     }
 
     return 0;
@@ -505,16 +553,19 @@ int LuaRuntime::reverseHorizontal(lua_State* state)
     if (lua_istable(state, 1))
     {
         auto* instance = runtime->resolveObject(state, 1);
-        if (instance)
-            instance->horizontalDirection *= -1.0f;
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
 
-        for (auto& instance : runtime->objects_)
-            if (instance.type == type)
-                instance.horizontalDirection *= -1.0f;
+        if (instance && !instance->destroyed)
+            instance->horizontalDirection *= -1.0f;
+
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            instance.horizontalDirection *= -1.0f;
     }
 
     return 0;
@@ -527,16 +578,19 @@ int LuaRuntime::reverseVertical(lua_State* state)
     if (lua_istable(state, 1))
     {
         auto* instance = runtime->resolveObject(state, 1);
-        if (instance)
-            instance->verticalDirection *= -1.0f;
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
 
-        for (auto& instance : runtime->objects_)
-            if (instance.type == type)
-                instance.verticalDirection *= -1.0f;
+        if (instance && !instance->destroyed)
+            instance->verticalDirection *= -1.0f;
+
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            instance.verticalDirection *= -1.0f;
     }
 
     return 0;
@@ -546,8 +600,13 @@ int LuaRuntime::setPosition(lua_State* state)
 {
     auto* runtime = getRuntime(state);
 
-    float x = static_cast<float>(luaL_checknumber(state, 2));
-    float y = static_cast<float>(luaL_checknumber(state, 3));
+    float x = static_cast<float>(
+        luaL_checknumber(state, 2)
+    );
+
+    float y = static_cast<float>(
+        luaL_checknumber(state, 3)
+    );
 
     if (lua_istable(state, 1))
     {
@@ -558,18 +617,18 @@ int LuaRuntime::setPosition(lua_State* state)
             instance->x = x;
             instance->y = y;
         }
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
 
-        for (auto& instance : runtime->objects_)
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
         {
-            if (instance.type == type && !instance.destroyed)
-            {
-                instance.x = x;
-                instance.y = y;
-            }
+            instance.x = x;
+            instance.y = y;
         }
     }
 
@@ -594,51 +653,65 @@ int LuaRuntime::setRandomPosition(lua_State* state)
     if (lua_istable(state, 1))
     {
         auto* instance = runtime->resolveObject(state, 1);
+
         if (instance && !instance->destroyed)
             randomize(*instance);
-    }
-    else
-    {
-        const char* type = luaL_checkstring(state, 1);
 
-        for (auto& instance : runtime->objects_)
-            if (instance.type == type && !instance.destroyed)
-                randomize(instance);
+        return 0;
+    }
+
+    const char* type = luaL_checkstring(state, 1);
+
+    for (auto& instance : runtime->objects_)
+    {
+        if (instance.type == type && !instance.destroyed)
+            randomize(instance);
     }
 
     return 0;
 }
 
-static void registerCallback(
-    lua_State* state,
+void LuaRuntime::registerCallback(
     std::unordered_map<std::string, int>& callbacks,
     const std::string& key,
-    int functionIndex
+    int functionIndex,
+    lua_State* source
 )
 {
     auto existing = callbacks.find(key);
 
     if (existing != callbacks.end())
-        luaL_unref(state, LUA_REGISTRYINDEX, existing->second);
+    {
+        luaL_unref(
+            source,
+            LUA_REGISTRYINDEX,
+            existing->second
+        );
+    }
 
-    lua_pushvalue(state, functionIndex);
-    callbacks[key] = luaL_ref(state, LUA_REGISTRYINDEX);
+    lua_pushvalue(source, functionIndex);
+
+    callbacks[key] = luaL_ref(
+        source,
+        LUA_REGISTRYINDEX
+    );
 }
 
 int LuaRuntime::registerObjectCreate(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* type = luaL_checkstring(state, 1);
     luaL_checktype(state, 2, LUA_TFUNCTION);
 
     if (!runtime->objectTypes_.count(type))
         return luaL_error(state, "Unknown object type.");
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->objectCreateCallbacks_,
         type,
-        2
+        2,
+        state
     );
 
     return 0;
@@ -647,17 +720,18 @@ int LuaRuntime::registerObjectCreate(lua_State* state)
 int LuaRuntime::registerObjectDestroy(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* type = luaL_checkstring(state, 1);
     luaL_checktype(state, 2, LUA_TFUNCTION);
 
     if (!runtime->objectTypes_.count(type))
         return luaL_error(state, "Unknown object type.");
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->objectDestroyCallbacks_,
         type,
-        2
+        2,
+        state
     );
 
     return 0;
@@ -666,17 +740,18 @@ int LuaRuntime::registerObjectDestroy(lua_State* state)
 int LuaRuntime::registerObjectUpdate(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* type = luaL_checkstring(state, 1);
     luaL_checktype(state, 2, LUA_TFUNCTION);
 
     if (!runtime->objectTypes_.count(type))
         return luaL_error(state, "Unknown object type.");
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->objectUpdateCallbacks_,
         type,
-        2
+        2,
+        state
     );
 
     return 0;
@@ -694,16 +769,19 @@ int LuaRuntime::registerCollision(lua_State* state)
     if (!runtime->objectTypes_.count(first) ||
         !runtime->objectTypes_.count(second))
     {
-        return luaL_error(state, "Unknown collision object type.");
+        return luaL_error(
+            state,
+            "Unknown collision object type."
+        );
     }
 
     std::string key = std::string(first) + "|" + second;
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->collisionCallbacks_,
         key,
-        3
+        3,
+        state
     );
 
     return 0;
@@ -721,13 +799,14 @@ int LuaRuntime::registerKeyHeld(lua_State* state)
     if (!runtime->objectTypes_.count(type))
         return luaL_error(state, "Unknown object type.");
 
-    std::string callbackKey = std::string(type) + "|" + key;
+    std::string callbackKey =
+        std::string(type) + "|" + key;
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->objectKeyCallbacks_,
         callbackKey,
-        3
+        3,
+        state
     );
 
     return 0;
@@ -748,19 +827,201 @@ int LuaRuntime::registerMouseClick(lua_State* state)
     std::string callbackKey =
         std::string(type) + "|" + button;
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->objectMouseCallbacks_,
         callbackKey,
-        3
+        3,
+        state
     );
 
     return 0;
 }
 
+bool LuaRuntime::taskAlreadyRunning(
+    int reference,
+    ObjectInstance* owner,
+    ObjectInstance* other
+) const
+{
+    for (const auto& task : tasks_)
+    {
+        if (task.callbackReference == reference &&
+            task.owner == owner &&
+            task.other == other)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void LuaRuntime::startTask(
+    int reference,
+    ObjectInstance* owner,
+    ObjectInstance* other,
+    bool mainScript
+)
+{
+    if (!state_ || reference == LUA_NOREF)
+        return;
+
+    if (!mainScript &&
+        taskAlreadyRunning(reference, owner, other))
+    {
+        return;
+    }
+
+    lua_State* thread = lua_newthread(state_);
+
+    if (!thread)
+        return;
+
+    int threadReference = luaL_ref(
+        state_,
+        LUA_REGISTRYINDEX
+    );
+
+    lua_rawgeti(
+        state_,
+        LUA_REGISTRYINDEX,
+        reference
+    );
+
+    lua_xmove(state_, thread, 1);
+
+    int argumentCount = 0;
+
+    auto pushInstance = [&](ObjectInstance* instance)
+    {
+        lua_newtable(thread);
+
+        lua_pushlightuserdata(thread, instance);
+        lua_setfield(thread, -2, "_instance");
+
+        lua_pushstring(
+            thread,
+            instance->type.c_str()
+        );
+
+        lua_setfield(thread, -2, "type");
+
+        lua_pushnumber(thread, instance->x);
+        lua_setfield(thread, -2, "x");
+
+        lua_pushnumber(thread, instance->y);
+        lua_setfield(thread, -2, "y");
+    };
+
+    if (owner)
+    {
+        pushInstance(owner);
+        ++argumentCount;
+    }
+
+    if (other)
+    {
+        pushInstance(other);
+        ++argumentCount;
+    }
+
+    Task task;
+
+    task.thread = thread;
+    task.threadReference = threadReference;
+    task.callbackReference = mainScript
+        ? LUA_NOREF
+        : reference;
+
+    task.owner = owner;
+    task.other = other;
+    task.mainScript = mainScript;
+
+    tasks_.push_back(std::move(task));
+
+    resumeTask(tasks_.back(), argumentCount);
+}
+
+bool LuaRuntime::resumeTask(Task& task, int argumentCount)
+{
+    int results = 0;
+
+    int status = lua_resume(
+        task.thread,
+        state_,
+        argumentCount,
+        &results
+    );
+
+    if (status == LUA_YIELD)
+    {
+        auto wait = requestedWaitFrames_.find(task.thread);
+
+        task.waitFrames = wait != requestedWaitFrames_.end()
+            ? wait->second
+            : 1;
+
+        requestedWaitFrames_.erase(task.thread);
+
+        lua_settop(task.thread, 0);
+
+        return true;
+    }
+
+    if (status != LUA_OK)
+    {
+        reportLuaError(
+            task.thread,
+            "Lua Task Error"
+        );
+    }
+
+    if (task.mainScript && !gameStarted_)
+    {
+        gameStarted_ = true;
+
+        if (gameStartCallback_ != LUA_NOREF)
+            callCallback(gameStartCallback_);
+    }
+
+    return false;
+}
+
+void LuaRuntime::callCallback(int reference)
+{
+    startTask(reference);
+}
+
+void LuaRuntime::callObjectCallback(
+    int reference,
+    ObjectInstance* owner,
+    ObjectInstance* other
+)
+{
+    startTask(reference, owner, other);
+}
+
+void LuaRuntime::reportLuaError(
+    lua_State* state,
+    const char* context
+)
+{
+    const char* error = lua_tostring(state, -1);
+
+    std::cerr
+        << "Sao-1X "
+        << context
+        << ": "
+        << (error ? error : "Unknown Lua error")
+        << '\n';
+
+    lua_pop(state, 1);
+}
+
 int LuaRuntime::keyDown(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* key = luaL_checkstring(state, 1);
 
     SDL_Scancode code = SDL_GetScancodeFromName(key);
@@ -777,6 +1038,7 @@ int LuaRuntime::keyDown(lua_State* state)
 int LuaRuntime::mouseDown(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* button = luaL_checkstring(state, 1);
 
     Uint8 code = SDL_BUTTON_LEFT;
@@ -786,37 +1048,46 @@ int LuaRuntime::mouseDown(lua_State* state)
     else if (std::string(button) == "middle")
         code = SDL_BUTTON_MIDDLE;
 
-    lua_pushboolean(state, runtime->engine_.mouseDown(code));
+    lua_pushboolean(
+        state,
+        runtime->engine_.mouseDown(code)
+    );
+
     return 1;
 }
 
 int LuaRuntime::mouseX(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     float x = 0.0f;
     float y = 0.0f;
 
     runtime->engine_.mousePosition(x, y);
 
     lua_pushnumber(state, x);
+
     return 1;
 }
 
 int LuaRuntime::mouseY(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     float x = 0.0f;
     float y = 0.0f;
 
     runtime->engine_.mousePosition(x, y);
 
     lua_pushnumber(state, y);
+
     return 1;
 }
 
 int LuaRuntime::createScene(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* name = luaL_checkstring(state, 1);
 
     if (runtime->scenes_.count(name))
@@ -825,7 +1096,11 @@ int LuaRuntime::createScene(lua_State* state)
     SceneData scene;
     scene.name = name;
 
-    runtime->scenes_.emplace(name, std::move(scene));
+    runtime->scenes_.emplace(
+        name,
+        std::move(scene)
+    );
+
     return 0;
 }
 
@@ -844,24 +1119,36 @@ int LuaRuntime::setSceneBackground(lua_State* state)
     SDL_Texture* texture = runtime->loadImage(path);
 
     if (!texture)
-        return luaL_error(state, "Could not load scene background.");
+        return luaL_error(
+            state,
+            "Could not load scene background."
+        );
 
     found->second.background = texture;
+
     return 0;
 }
 
 int LuaRuntime::changeScene(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     const char* name = luaL_checkstring(state, 1);
 
     if (!runtime->scenes_.count(name))
         return luaL_error(state, "Scene does not exist.");
 
-    for (auto& instance : runtime->objects_)
-        runtime->destroyInstance(&instance);
+    std::vector<ObjectInstance*> oldObjects;
 
-    runtime->objects_.clear();
+    for (auto& instance : runtime->objects_)
+    {
+        if (!instance.destroyed)
+            oldObjects.push_back(&instance);
+    }
+
+    for (auto* instance : oldObjects)
+        runtime->destroyInstance(instance);
+
     runtime->currentScene_ = name;
 
     auto callback = runtime->sceneEnterCallbacks_.find(name);
@@ -877,16 +1164,17 @@ int LuaRuntime::registerSceneEnter(lua_State* state)
     auto* runtime = getRuntime(state);
 
     const char* name = luaL_checkstring(state, 1);
+
     luaL_checktype(state, 2, LUA_TFUNCTION);
 
     if (!runtime->scenes_.count(name))
         return luaL_error(state, "Scene does not exist.");
 
-    registerCallback(
-        state,
+    runtime->registerCallback(
         runtime->sceneEnterCallbacks_,
         name,
-        2
+        2,
+        state
     );
 
     return 0;
@@ -894,21 +1182,83 @@ int LuaRuntime::registerSceneEnter(lua_State* state)
 
 int LuaRuntime::waitFrames(lua_State* state)
 {
-    luaL_checkinteger(state, 1);
+    auto* runtime = getRuntime(state);
 
-    // game.wait is reserved for the callback coroutine scheduler.
-    // It must not block the SDL event loop.
-    return luaL_error(
+    lua_Integer frames = luaL_checkinteger(state, 1);
+
+    if (frames < 0 || frames > 10000000)
+        return luaL_error(state, "Invalid wait duration.");
+
+    if (!lua_isyieldable(state))
+    {
+        return luaL_error(
+            state,
+            "game.wait must run inside a Sao-1X script or callback."
+        );
+    }
+
+    runtime->requestedWaitFrames_[state] =
+        static_cast<int>(frames);
+
+    return lua_yieldk(
         state,
-        "game.wait requires the callback coroutine scheduler."
+        0,
+        static_cast<lua_KContext>(frames),
+        waitContinuation
     );
+}
+
+int LuaRuntime::waitContinuation(
+    lua_State*,
+    int,
+    lua_KContext
+)
+{
+    return 0;
 }
 
 int LuaRuntime::endGame(lua_State* state)
 {
     auto* runtime = getRuntime(state);
+
     runtime->running_ = false;
+
     return 0;
+}
+
+void LuaRuntime::processTasks()
+{
+    for (auto iterator = tasks_.begin(); iterator != tasks_.end();)
+    {
+        if (iterator->waitFrames > 0)
+        {
+            --iterator->waitFrames;
+
+            if (iterator->waitFrames > 0)
+            {
+                ++iterator;
+                continue;
+            }
+        }
+
+        if (resumeTask(*iterator, 0))
+        {
+            ++iterator;
+        }
+        else
+        {
+            if (iterator->threadReference != LUA_NOREF)
+            {
+                luaL_unref(
+                    state_,
+                    LUA_REGISTRYINDEX,
+                    iterator->threadReference
+                );
+            }
+
+            iterator = tasks_.erase(iterator);
+        }
+    }
 }
 
 void LuaRuntime::processCollisions()
@@ -944,14 +1294,24 @@ void LuaRuntime::processCollisions()
 
             if (callback != collisionCallbacks_.end())
             {
-                callObjectCallback(callback->second, &*first);
+                callObjectCallback(
+                    callback->second,
+                    &*first,
+                    &*second
+                );
             }
             else
             {
                 callback = collisionCallbacks_.find(reverse);
 
                 if (callback != collisionCallbacks_.end())
-                    callObjectCallback(callback->second, &*second);
+                {
+                    callObjectCallback(
+                        callback->second,
+                        &*second,
+                        &*first
+                    );
+                }
             }
         }
     }
@@ -959,26 +1319,45 @@ void LuaRuntime::processCollisions()
 
 void LuaRuntime::processKeyboard()
 {
+    std::vector<std::pair<int, ObjectInstance*>> pending;
+
     for (auto& instance : objects_)
     {
         if (instance.destroyed)
             continue;
 
+        const std::string prefix = instance.type + "|";
+
         for (const auto& entry : objectKeyCallbacks_)
         {
-            const std::string prefix = instance.type + "|";
-
             if (entry.first.rfind(prefix, 0) != 0)
                 continue;
 
-            const std::string key = entry.first.substr(prefix.size());
-            SDL_Scancode code = SDL_GetScancodeFromName(key.c_str());
+            const std::string key =
+                entry.first.substr(prefix.size());
+
+            SDL_Scancode code =
+                SDL_GetScancodeFromName(key.c_str());
 
             if (code != SDL_SCANCODE_UNKNOWN &&
                 engine_.keyDown(code))
             {
-                callObjectCallback(entry.second, &instance);
+                pending.emplace_back(
+                    entry.second,
+                    &instance
+                );
             }
+        }
+    }
+
+    for (const auto& entry : pending)
+    {
+        if (!entry.second->destroyed)
+        {
+            callObjectCallback(
+                entry.first,
+                entry.second
+            );
         }
     }
 }
@@ -995,6 +1374,8 @@ void LuaRuntime::processMouse()
 
     const bool leftPressed = left && !previousLeftMouse_;
     const bool rightPressed = right && !previousRightMouse_;
+
+    std::vector<std::pair<int, ObjectInstance*>> pending;
 
     for (auto& instance : objects_)
     {
@@ -1017,7 +1398,12 @@ void LuaRuntime::processMouse()
             );
 
             if (callback != objectMouseCallbacks_.end())
-                callObjectCallback(callback->second, &instance);
+            {
+                pending.emplace_back(
+                    callback->second,
+                    &instance
+                );
+            }
         }
 
         if (rightPressed)
@@ -1027,14 +1413,60 @@ void LuaRuntime::processMouse()
             );
 
             if (callback != objectMouseCallbacks_.end())
-                callObjectCallback(callback->second, &instance);
+            {
+                pending.emplace_back(
+                    callback->second,
+                    &instance
+                );
+            }
+        }
+    }
+
+    for (const auto& entry : pending)
+    {
+        if (!entry.second->destroyed)
+        {
+            callObjectCallback(
+                entry.first,
+                entry.second
+            );
         }
     }
 
     previousMouseX_ = x;
     previousMouseY_ = y;
+
     previousLeftMouse_ = left;
     previousRightMouse_ = right;
+}
+
+void LuaRuntime::cleanupDestroyedObjects()
+{
+    for (auto iterator = objects_.begin(); iterator != objects_.end();)
+    {
+        if (!iterator->destroyed)
+        {
+            ++iterator;
+            continue;
+        }
+
+        bool inUse = false;
+
+        for (const auto& task : tasks_)
+        {
+            if (task.owner == &*iterator ||
+                task.other == &*iterator)
+            {
+                inUse = true;
+                break;
+            }
+        }
+
+        if (inUse)
+            ++iterator;
+        else
+            iterator = objects_.erase(iterator);
+    }
 }
 
 void LuaRuntime::update()
@@ -1044,35 +1476,47 @@ void LuaRuntime::update()
 
     ++frameCounter_;
 
+    processTasks();
+
+    if (!running_)
+        return;
+
     processKeyboard();
     processMouse();
 
-    std::vector<ObjectInstance*> snapshot;
+    std::vector<std::pair<int, ObjectInstance*>> pending;
 
     for (auto& instance : objects_)
-        if (!instance.destroyed)
-            snapshot.push_back(&instance);
-
-    for (ObjectInstance* instance : snapshot)
     {
-        if (!instance || instance->destroyed)
+        if (instance.destroyed)
             continue;
 
-        auto callback = objectUpdateCallbacks_.find(instance->type);
+        auto callback = objectUpdateCallbacks_.find(instance.type);
 
         if (callback != objectUpdateCallbacks_.end())
-            callObjectCallback(callback->second, instance);
+        {
+            pending.emplace_back(
+                callback->second,
+                &instance
+            );
+        }
+    }
+
+    for (const auto& entry : pending)
+    {
+        if (!entry.second->destroyed)
+        {
+            callObjectCallback(
+                entry.first,
+                entry.second
+            );
+        }
     }
 
     processCollisions();
 
-    for (auto iterator = objects_.begin(); iterator != objects_.end();)
-    {
-        if (iterator->destroyed)
-            iterator = objects_.erase(iterator);
-        else
-            ++iterator;
-    }
+    processTasks();
+    cleanupDestroyedObjects();
 }
 
 void LuaRuntime::render(
@@ -1137,13 +1581,47 @@ bool LuaRuntime::runFile(const std::string& filename)
     if (!state_)
         return false;
 
-    if (luaL_dofile(state_, filename.c_str()) != LUA_OK)
+    if (luaL_loadfile(state_, filename.c_str()) != LUA_OK)
     {
-        std::cerr << "\nSao-1X Lua Error:\n"
-                  << lua_tostring(state_, -1) << '\n';
+        std::cerr
+            << "\nSao-1X Lua Error:\n"
+            << lua_tostring(state_, -1)
+            << '\n';
 
         lua_pop(state_, 1);
+
         return false;
+    }
+
+    lua_State* thread = lua_newthread(state_);
+
+    if (!thread)
+        return false;
+
+    int threadReference = luaL_ref(
+        state_,
+        LUA_REGISTRYINDEX
+    );
+
+    lua_xmove(state_, thread, 1);
+
+    Task task;
+
+    task.thread = thread;
+    task.threadReference = threadReference;
+    task.mainScript = true;
+
+    tasks_.push_back(std::move(task));
+
+    if (!resumeTask(tasks_.back(), 0))
+    {
+        luaL_unref(
+            state_,
+            LUA_REGISTRYINDEX,
+            threadReference
+        );
+
+        tasks_.pop_back();
     }
 
     return true;
