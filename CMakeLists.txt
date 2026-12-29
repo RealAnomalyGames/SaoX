@@ -12,7 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(PkgConfig REQUIRED)
 
-pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 pkg_check_modules(LUA54 REQUIRED IMPORTED_TARGET lua5.4)
 
 add_executable(sao1x
@@ -26,12 +26,8 @@ target_include_directories(sao1x PRIVATE
 )
 
 target_link_libraries(sao1x PRIVATE
-    PkgConfig::SDL2
+    PkgConfig::SDL3
     PkgConfig::LUA54
-)
-
-target_compile_definitions(sao1x PRIVATE
-    SDL_MAIN_HANDLED
 )
 
 if(MINGW)
@@ -48,5 +44,6 @@ set_target_properties(sao1x PROPERTIES
 
 message(STATUS "Configuring Sao-1X")
 message(STATUS "C++ Standard: C++17")
+message(STATUS "SDL: 3")
 message(STATUS "Lua: 5.4")
 message(STATUS "Platform: Windows x64")
