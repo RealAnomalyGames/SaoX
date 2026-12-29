@@ -1,7 +1,6 @@
 #include "engine.hpp"
 #include "lua_runtime.hpp"
 
-#include <algorithm>
 #include <iostream>
 
 Engine::Engine(const GameConfig& config)
@@ -12,16 +11,10 @@ Engine::Engine(const GameConfig& config)
 Engine::~Engine()
 {
     if (renderer_)
-    {
         SDL_DestroyRenderer(renderer_);
-        renderer_ = nullptr;
-    }
 
     if (window_)
-    {
         SDL_DestroyWindow(window_);
-        window_ = nullptr;
-    }
 
     SDL_Quit();
 }
@@ -64,10 +57,7 @@ bool Engine::initialize()
         return false;
     }
 
-    SDL_SetRenderDrawBlendMode(
-        renderer_,
-        SDL_BLENDMODE_BLEND
-    );
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
 
     running_ = true;
 
@@ -95,12 +85,28 @@ void Engine::setHeight(int height)
 
 void Engine::setFramerate(int framerate)
 {
-    config_.framerate = std::max(1, framerate);
+    config_.framerate = framerate;
 }
 
 SDL_Renderer* Engine::renderer() const
 {
     return renderer_;
+}
+
+bool Engine::keyDown(SDL_Scancode key) const
+{
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    return keys && keys[key];
+}
+
+bool Engine::mouseDown(Uint8 button) const
+{
+    return (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(button)) != 0;
+}
+
+void Engine::mousePosition(float& x, float& y) const
+{
+    SDL_GetMouseState(&x, &y);
 }
 
 void Engine::processEvents()
@@ -122,30 +128,17 @@ void Engine::processEvents()
 
 void Engine::render(LuaRuntime& runtime)
 {
-    SDL_SetRenderDrawColor(
-        renderer_,
-        20,
-        24,
-        38,
-        255
-    );
-
+    SDL_SetRenderDrawColor(renderer_, 20, 24, 38, 255);
     SDL_RenderClear(renderer_);
 
-    runtime.render(
-        renderer_,
-        config_.width,
-        config_.height
-    );
+    runtime.update();
+    runtime.render(renderer_, config_.width, config_.height);
 
     SDL_RenderPresent(renderer_);
 }
 
 int Engine::run(LuaRuntime& runtime)
 {
-    Uint64 previousCounter = SDL_GetPerformanceCounter();
-    const Uint64 frequency = SDL_GetPerformanceFrequency();
-
     while (running_)
     {
         const Uint64 frameStart = SDL_GetPerformanceCounter();
@@ -155,17 +148,10 @@ int Engine::run(LuaRuntime& runtime)
         if (!running_)
             break;
 
-        const double deltaTime =
-            static_cast<double>(frameStart - previousCounter) /
-            static_cast<double>(frequency);
-
-        previousCounter = frameStart;
-
-        runtime.update(deltaTime);
-
         render(runtime);
 
         const Uint64 frameEnd = SDL_GetPerformanceCounter();
+        const Uint64 frequency = SDL_GetPerformanceFrequency();
 
         const double elapsed =
             static_cast<double>(frameEnd - frameStart) /
