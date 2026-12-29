@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "lua_runtime.hpp"
 
 #include <iostream>
 
@@ -75,14 +76,37 @@ bool Engine::initialize()
     std::cout << "Sao-1X initialized successfully.\n";
     std::cout << "SDL3 initialized successfully.\n";
 
-    std::cout << "Resolution: "
-              << config_.width << "x"
-              << config_.height << '\n';
-
-    std::cout << "Target FPS: "
-              << config_.framerate << '\n';
-
     return true;
+}
+
+void Engine::setWidth(int width)
+{
+    config_.width = width;
+
+    if (window_)
+    {
+        SDL_SetWindowSize(window_, config_.width, config_.height);
+    }
+}
+
+void Engine::setHeight(int height)
+{
+    config_.height = height;
+
+    if (window_)
+    {
+        SDL_SetWindowSize(window_, config_.width, config_.height);
+    }
+}
+
+void Engine::setFramerate(int framerate)
+{
+    config_.framerate = framerate;
+}
+
+SDL_Renderer* Engine::renderer() const
+{
+    return renderer_;
 }
 
 void Engine::processEvents()
@@ -104,7 +128,7 @@ void Engine::processEvents()
     }
 }
 
-void Engine::render()
+void Engine::render(LuaRuntime& runtime)
 {
     SDL_SetRenderDrawColor(
         renderer_,
@@ -115,16 +139,14 @@ void Engine::render()
     );
 
     SDL_RenderClear(renderer_);
+
+    runtime.render(renderer_, config_.width, config_.height);
+
     SDL_RenderPresent(renderer_);
 }
 
-int Engine::run()
+int Engine::run(LuaRuntime& runtime)
 {
-    const Uint64 frequency = SDL_GetPerformanceFrequency();
-
-    const double targetFrameTime =
-        1.0 / static_cast<double>(config_.framerate);
-
     while (running_)
     {
         const Uint64 frameStart = SDL_GetPerformanceCounter();
@@ -136,16 +158,19 @@ int Engine::run()
             break;
         }
 
-        render();
+        render(runtime);
 
         const Uint64 frameEnd = SDL_GetPerformanceCounter();
+        const Uint64 frequency = SDL_GetPerformanceFrequency();
 
         const double elapsed =
             static_cast<double>(frameEnd - frameStart) /
             static_cast<double>(frequency);
 
-        const double remaining =
-            targetFrameTime - elapsed;
+        const double targetFrameTime =
+            1.0 / static_cast<double>(config_.framerate);
+
+        const double remaining = targetFrameTime - elapsed;
 
         if (remaining > 0.001)
         {
