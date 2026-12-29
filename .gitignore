@@ -1,0 +1,13 @@
+build/
+dist/
+
+*.exe
+*.dll
+*.o
+*.a
+*.obj
+*.pdb
+*.zip
+
+.vscode/
+.idea/
