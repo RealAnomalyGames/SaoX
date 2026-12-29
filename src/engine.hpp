@@ -31,6 +31,7 @@ public:
 
     bool keyDown(SDL_Scancode key) const;
     bool mouseDown(Uint8 button) const;
+
     void mousePosition(float& x, float& y) const;
 
 private:
