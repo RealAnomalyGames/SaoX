@@ -20,22 +20,25 @@ int main(int argc, char* argv[])
     const std::filesystem::path scriptPath =
         (argc == 2) ? argv[1] : "main.lua";
 
-    if (!std::filesystem::exists(scriptPath))
+    if (!std::filesystem::exists(scriptPath) ||
+        !std::filesystem::is_regular_file(scriptPath))
     {
         std::cerr << "Sao-1X Error: Lua script not found: "
                   << scriptPath.string() << '\n';
-        return 1;
-    }
 
-    if (!std::filesystem::is_regular_file(scriptPath))
-    {
-        std::cerr << "Sao-1X Error: The specified path is not a file.\n";
         return 1;
     }
 
     GameConfig config;
 
-    LuaRuntime lua(config);
+    Engine engine(config);
+
+    if (!engine.initialize())
+    {
+        return 1;
+    }
+
+    LuaRuntime lua(config, engine);
 
     if (!lua.initialize())
     {
@@ -47,12 +50,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    Engine engine(config);
+    std::cout << "Sao-1X: Starting game.\n";
 
-    if (!engine.initialize())
-    {
-        return 1;
-    }
-
-    return engine.run();
+    return engine.run(lua);
 }
