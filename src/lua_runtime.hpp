@@ -5,16 +5,29 @@
 #include <SDL3_image/SDL_image.h>
 #include <lua.hpp>
 
+#include <cstdint>
 #include <list>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <cstdint>
+
+struct ImageAsset
+{
+    std::vector<SDL_Texture*> frames;
+    std::vector<int> frameDelays;
+    std::size_t currentFrame = 0;
+    Uint64 lastFrameTime = 0;
+
+    SDL_Texture* currentTexture() const
+    {
+        return frames.empty() ? nullptr : frames[currentFrame % frames.size()];
+    }
+};
 
 struct ObjectType
 {
     std::string name;
-    SDL_Texture* image = nullptr;
+    ImageAsset* image = nullptr;
 };
 
 struct ObjectInstance
@@ -35,7 +48,7 @@ struct ObjectInstance
 struct SceneData
 {
     std::string name;
-    SDL_Texture* background = nullptr;
+    ImageAsset* background = nullptr;
 };
 
 class LuaRuntime
@@ -49,29 +62,22 @@ public:
 
     bool initialize();
     bool runFile(const std::string& filename);
+    bool isRunning() const { return running_; }
 
     void update();
-
-    void render(
-        SDL_Renderer* renderer,
-        int width,
-        int height
-    );
+    void render(SDL_Renderer* renderer, int width, int height);
 
 private:
     struct Task
     {
         lua_State* thread = nullptr;
         int threadReference = LUA_NOREF;
-
         int waitFrames = 0;
-
         int callbackReference = LUA_NOREF;
-
         ObjectInstance* owner = nullptr;
         ObjectInstance* other = nullptr;
-
         bool mainScript = false;
+        bool failed = false;
     };
 
     static LuaRuntime* getRuntime(lua_State* state);
@@ -112,12 +118,7 @@ private:
     static int registerSceneEnter(lua_State* state);
 
     static int waitFrames(lua_State* state);
-    static int waitContinuation(
-        lua_State* state,
-        int status,
-        lua_KContext context
-    );
-
+    static int waitContinuation(lua_State* state, int status, lua_KContext context);
     static int endGame(lua_State* state);
 
     void registerGameFunctions();
@@ -139,7 +140,7 @@ private:
         bool mainScript = false
     );
 
-    bool resumeTask(Task& task, int argumentCount);
+    bool resumeTask(Task& task);
     bool taskAlreadyRunning(
         int reference,
         ObjectInstance* owner,
@@ -147,7 +148,6 @@ private:
     ) const;
 
     void callCallback(int reference);
-
     void callObjectCallback(
         int reference,
         ObjectInstance* owner,
@@ -156,7 +156,6 @@ private:
 
     void processTasks();
     void cleanupDestroyedObjects();
-
     void destroyInstance(ObjectInstance* instance);
     void processCollisions();
     void processKeyboard();
@@ -165,12 +164,12 @@ private:
     ObjectInstance* resolveObject(lua_State* state, int index);
     ObjectInstance* findFirstObject(const std::string& type);
 
-    SDL_Texture* loadImage(const std::string& path);
-
+    ImageAsset* loadImage(const std::string& path);
+    void updateImageAssets(Uint64 currentTime);
+    void setObjectGlobals(lua_State* thread, ObjectInstance* owner, ObjectInstance* other);
     void reportLuaError(lua_State* state, const char* context);
 
     lua_State* state_ = nullptr;
-
     GameConfig& config_;
     Engine& engine_;
 
@@ -182,29 +181,21 @@ private:
     std::unordered_map<std::string, int> objectUpdateCallbacks_;
     std::unordered_map<std::string, int> objectKeyCallbacks_;
     std::unordered_map<std::string, int> objectMouseCallbacks_;
-
     std::unordered_map<std::string, int> collisionCallbacks_;
     std::unordered_map<std::string, int> sceneEnterCallbacks_;
 
-    std::unordered_map<std::string, SDL_Texture*> imageCache_;
-
+    std::unordered_map<std::string, ImageAsset> imageCache_;
     std::list<ObjectInstance> objects_;
     std::list<Task> tasks_;
-
     std::unordered_map<lua_State*, int> requestedWaitFrames_;
 
     std::string currentScene_;
-
     int gameStartCallback_ = LUA_NOREF;
-
     int frameCounter_ = 0;
-
     bool running_ = true;
     bool gameStarted_ = false;
-
     float previousMouseX_ = 0.0f;
     float previousMouseY_ = 0.0f;
-
     bool previousLeftMouse_ = false;
     bool previousRightMouse_ = false;
 };
