@@ -1030,8 +1030,8 @@ int LuaRuntime::changeScene(lua_State* state)
     if (found == runtime->scenes_.end())
         return luaL_error(state, "Scene '%s' does not exist.", name);
 
-    runtime->clearObjects();
     runtime->currentScene_ = name;
+    runtime->clearObjects();
 
     auto callback = runtime->sceneEnterCallbacks_.find(name);
 
