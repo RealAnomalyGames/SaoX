@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <cctype>
 #include <iostream>
 #include <iterator>
 #include <utility>
@@ -50,8 +52,11 @@ LuaRuntime::~LuaRuntime()
 
     for (auto& entry : imageCache_)
     {
-        if (entry.second)
-            SDL_DestroyTexture(entry.second);
+        for (SDL_Texture* texture : entry.second.frames)
+        {
+            if (texture)
+                SDL_DestroyTexture(texture);
+        }
     }
 }
 
@@ -251,31 +256,149 @@ int LuaRuntime::registerGameStart(lua_State* state)
     return 0;
 }
 
-SDL_Texture* LuaRuntime::loadImage(const std::string& path)
+ImageAsset* LuaRuntime::loadImage(const std::string& path)
 {
-    auto found = imageCache_.find(path);
+    auto cached = imageCache_.find(path);
+    if (cached != imageCache_.end())
+        return &cached->second;
 
-    if (found != imageCache_.end())
-        return found->second;
-
-    SDL_Texture* texture = IMG_LoadTexture(
-        engine_.renderer(),
-        path.c_str()
+    ImageAsset asset;
+    std::string extension = std::filesystem::path(path).extension().string();
+    std::transform(
+        extension.begin(),
+        extension.end(),
+        extension.begin(),
+        [](unsigned char character)
+        {
+            return static_cast<char>(std::tolower(character));
+        }
     );
 
-    if (!texture)
+    if (extension == ".gif")
     {
-        std::cerr
-            << "Sao-1X: Failed to load image "
-            << path << ": "
-            << SDL_GetError() << '\n';
+        IMG_Animation* animation = IMG_LoadAnimation(path.c_str());
+        if (!animation)
+        {
+            std::cerr
+                << "Sao-1X: Failed to load GIF " << path << ": "
+                << SDL_GetError() << '\n';
+            return nullptr;
+        }
 
-        return nullptr;
+        for (int frame = 0; frame < animation->count; ++frame)
+        {
+            SDL_Texture* texture = SDL_CreateTextureFromSurface(
+                engine_.renderer(),
+                animation->frames[frame]
+            );
+
+            if (!texture)
+            {
+                std::cerr
+                    << "Sao-1X: Failed to create GIF frame texture for "
+                    << path << ": " << SDL_GetError() << '\n';
+
+                for (SDL_Texture* loaded : asset.frames)
+                    SDL_DestroyTexture(loaded);
+
+                IMG_FreeAnimation(animation);
+                return nullptr;
+            }
+
+            asset.frames.push_back(texture);
+            const int delay = animation->delays
+                ? animation->delays[frame]
+                : 100;
+            asset.frameDelays.push_back(std::max(10, delay));
+        }
+
+        IMG_FreeAnimation(animation);
+    }
+    else
+    {
+        SDL_Texture* texture = IMG_LoadTexture(
+            engine_.renderer(),
+            path.c_str()
+        );
+
+        if (!texture)
+        {
+            std::cerr
+                << "Sao-1X: Failed to load image " << path << ": "
+                << SDL_GetError() << '\n';
+            return nullptr;
+        }
+
+        asset.frames.push_back(texture);
+        asset.frameDelays.push_back(0);
     }
 
-    imageCache_[path] = texture;
+    if (asset.frames.empty())
+        return nullptr;
 
-    return texture;
+    asset.lastFrameTime = SDL_GetTicks();
+    auto inserted = imageCache_.emplace(path, std::move(asset));
+    return &inserted.first->second;
+}
+
+void LuaRuntime::updateImageAssets(Uint64 currentTime)
+{
+    for (auto& entry : imageCache_)
+    {
+        ImageAsset& asset = entry.second;
+        if (asset.frames.size() < 2)
+            continue;
+
+        while (asset.currentFrame < asset.frameDelays.size())
+        {
+            const Uint64 delay = static_cast<Uint64>(
+                std::max(10, asset.frameDelays[asset.currentFrame])
+            );
+
+            if (currentTime - asset.lastFrameTime < delay)
+                break;
+
+            asset.lastFrameTime += delay;
+            asset.currentFrame =
+                (asset.currentFrame + 1) % asset.frames.size();
+        }
+    }
+}
+
+void LuaRuntime::setObjectGlobals(
+    lua_State* thread,
+    ObjectInstance* owner,
+    ObjectInstance* other
+)
+{
+    auto setReference = [&](const char* globalName, ObjectInstance* instance)
+    {
+        if (!instance)
+        {
+            lua_pushnil(thread);
+            lua_setglobal(thread, globalName);
+            return;
+        }
+
+        lua_newtable(thread);
+
+        lua_pushlightuserdata(thread, instance);
+        lua_setfield(thread, -2, "_instance");
+
+        lua_pushstring(thread, instance->type.c_str());
+        lua_setfield(thread, -2, "type");
+
+        lua_pushnumber(thread, instance->x);
+        lua_setfield(thread, -2, "x");
+
+        lua_pushnumber(thread, instance->y);
+        lua_setfield(thread, -2, "y");
+
+        lua_setglobal(thread, globalName);
+    };
+
+    setReference("self", owner);
+    setReference("other", other);
 }
 
 int LuaRuntime::createObjectType(lua_State* state)
@@ -310,12 +433,12 @@ int LuaRuntime::setObjectImage(lua_State* state)
     if (found == runtime->objectTypes_.end())
         return luaL_error(state, "Object type does not exist.");
 
-    SDL_Texture* texture = runtime->loadImage(path);
+    ImageAsset* image = runtime->loadImage(path);
 
-    if (!texture)
+    if (!image)
         return luaL_error(state, "Could not load object image.");
 
-    found->second.image = texture;
+    found->second.image = image;
 
     return 0;
 }
@@ -380,10 +503,10 @@ int LuaRuntime::spawnObject(lua_State* state)
 
     ObjectInstance* instance = &runtime->objects_.back();
 
-    if (found->second.image)
+    if (found->second.image && found->second.image->currentTexture())
     {
         SDL_GetTextureSize(
-            found->second.image,
+            found->second.image->currentTexture(),
             &instance->width,
             &instance->height
         );
@@ -866,120 +989,107 @@ void LuaRuntime::startTask(
     if (!state_ || reference == LUA_NOREF)
         return;
 
-    if (!mainScript &&
-        taskAlreadyRunning(reference, owner, other))
-    {
+    if (!mainScript && taskAlreadyRunning(reference, owner, other))
         return;
-    }
 
     lua_State* thread = lua_newthread(state_);
-
     if (!thread)
         return;
 
-    int threadReference = luaL_ref(
+    const int threadReference = luaL_ref(
         state_,
         LUA_REGISTRYINDEX
     );
 
-    lua_rawgeti(
-        state_,
-        LUA_REGISTRYINDEX,
-        reference
-    );
-
+    lua_rawgeti(state_, LUA_REGISTRYINDEX, reference);
     lua_xmove(state_, thread, 1);
 
-    int argumentCount = 0;
-
-    auto pushInstance = [&](ObjectInstance* instance)
-    {
-        lua_newtable(thread);
-
-        lua_pushlightuserdata(thread, instance);
-        lua_setfield(thread, -2, "_instance");
-
-        lua_pushstring(
-            thread,
-            instance->type.c_str()
-        );
-
-        lua_setfield(thread, -2, "type");
-
-        lua_pushnumber(thread, instance->x);
-        lua_setfield(thread, -2, "x");
-
-        lua_pushnumber(thread, instance->y);
-        lua_setfield(thread, -2, "y");
-    };
-
-    if (owner)
-    {
-        pushInstance(owner);
-        ++argumentCount;
-    }
-
-    if (other)
-    {
-        pushInstance(other);
-        ++argumentCount;
-    }
-
     Task task;
-
     task.thread = thread;
     task.threadReference = threadReference;
-    task.callbackReference = mainScript
-        ? LUA_NOREF
-        : reference;
-
+    task.callbackReference = mainScript ? LUA_NOREF : reference;
     task.owner = owner;
     task.other = other;
     task.mainScript = mainScript;
 
     tasks_.push_back(std::move(task));
+    auto iterator = std::prev(tasks_.end());
 
-    resumeTask(tasks_.back(), argumentCount);
+    if (!resumeTask(*iterator))
+    {
+        if (iterator->threadReference != LUA_NOREF)
+        {
+            luaL_unref(
+                state_,
+                LUA_REGISTRYINDEX,
+                iterator->threadReference
+            );
+        }
+
+        tasks_.erase(iterator);
+    }
 }
 
-bool LuaRuntime::resumeTask(Task& task, int argumentCount)
+bool LuaRuntime::resumeTask(Task& task)
 {
-    int results = 0;
+    // self and other are global object references, not callback parameters.
+    // Save the caller's references so nested callbacks cannot overwrite them.
+    lua_getglobal(task.thread, "self");
+    const int previousSelf = luaL_ref(task.thread, LUA_REGISTRYINDEX);
+    lua_getglobal(task.thread, "other");
+    const int previousOther = luaL_ref(task.thread, LUA_REGISTRYINDEX);
 
-    int status = lua_resume(
+    setObjectGlobals(task.thread, task.owner, task.other);
+
+    int results = 0;
+    const int status = lua_resume(
         task.thread,
         state_,
-        argumentCount,
+        0,
         &results
     );
+
+    auto restoreGlobal = [&](const char* name, int reference)
+    {
+        if (reference == LUA_REFNIL)
+            lua_pushnil(task.thread);
+        else
+            lua_rawgeti(task.thread, LUA_REGISTRYINDEX, reference);
+
+        lua_setglobal(task.thread, name);
+
+        if (reference >= 0)
+            luaL_unref(state_, LUA_REGISTRYINDEX, reference);
+    };
+
+    restoreGlobal("self", previousSelf);
+    restoreGlobal("other", previousOther);
 
     if (status == LUA_YIELD)
     {
         auto wait = requestedWaitFrames_.find(task.thread);
-
         task.waitFrames = wait != requestedWaitFrames_.end()
-            ? wait->second
+            ? std::max(1, wait->second)
             : 1;
 
         requestedWaitFrames_.erase(task.thread);
-
-        lua_settop(task.thread, 0);
-
+        // Do not clear the coroutine stack here. Lua manages yielded values
+        // when lua_resume() is called again.
         return true;
     }
 
-    if (status != LUA_OK)
+    const bool succeeded = status == LUA_OK;
+    task.failed = !succeeded;
+    if (!succeeded)
     {
-        reportLuaError(
-            task.thread,
-            "Lua Task Error"
-        );
+        reportLuaError(task.thread, "Lua Task Error");
+        if (task.mainScript)
+            running_ = false;
     }
 
-    if (task.mainScript && !gameStarted_)
+    if (task.mainScript && succeeded && !gameStarted_)
     {
         gameStarted_ = true;
-
         if (gameStartCallback_ != LUA_NOREF)
             callCallback(gameStartCallback_);
     }
@@ -1116,15 +1226,15 @@ int LuaRuntime::setSceneBackground(lua_State* state)
     if (found == runtime->scenes_.end())
         return luaL_error(state, "Scene does not exist.");
 
-    SDL_Texture* texture = runtime->loadImage(path);
+    ImageAsset* image = runtime->loadImage(path);
 
-    if (!texture)
+    if (!image)
         return luaL_error(
             state,
             "Could not load scene background."
         );
 
-    found->second.background = texture;
+    found->second.background = image;
 
     return 0;
 }
@@ -1228,36 +1338,36 @@ int LuaRuntime::endGame(lua_State* state)
 
 void LuaRuntime::processTasks()
 {
-    for (auto iterator = tasks_.begin(); iterator != tasks_.end();)
+    // Only process tasks that existed at the start of this frame. Tasks
+    // created while a coroutine resumes begin advancing next frame.
+    std::size_t tasksToProcess = tasks_.size();
+    auto iterator = tasks_.begin();
+
+    while (iterator != tasks_.end() && tasksToProcess > 0)
     {
-        if (iterator->waitFrames > 0)
-        {
-            --iterator->waitFrames;
+        auto current = iterator++;
+        --tasksToProcess;
 
-            if (iterator->waitFrames > 0)
-            {
-                ++iterator;
+        if (current->waitFrames > 0)
+        {
+            --current->waitFrames;
+            if (current->waitFrames > 0)
                 continue;
-            }
         }
 
-        if (resumeTask(*iterator, 0))
-        {
-            ++iterator;
-        }
-        else
-        {
-            if (iterator->threadReference != LUA_NOREF)
-            {
-                luaL_unref(
-                    state_,
-                    LUA_REGISTRYINDEX,
-                    iterator->threadReference
-                );
-            }
+        if (resumeTask(*current))
+            continue;
 
-            iterator = tasks_.erase(iterator);
+        if (current->threadReference != LUA_NOREF)
+        {
+            luaL_unref(
+                state_,
+                LUA_REGISTRYINDEX,
+                current->threadReference
+            );
         }
+
+        tasks_.erase(current);
     }
 }
 
@@ -1475,7 +1585,9 @@ void LuaRuntime::update()
         return;
 
     ++frameCounter_;
+    updateImageAssets(SDL_GetTicks());
 
+    // Advance waiting coroutines exactly once per rendered frame.
     processTasks();
 
     if (!running_)
@@ -1492,7 +1604,6 @@ void LuaRuntime::update()
             continue;
 
         auto callback = objectUpdateCallbacks_.find(instance.type);
-
         if (callback != objectUpdateCallbacks_.end())
         {
             pending.emplace_back(
@@ -1514,8 +1625,6 @@ void LuaRuntime::update()
     }
 
     processCollisions();
-
-    processTasks();
     cleanupDestroyedObjects();
 }
 
@@ -1533,7 +1642,7 @@ void LuaRuntime::render(
     if (scene == scenes_.end())
         return;
 
-    if (scene->second.background)
+    if (scene->second.background && scene->second.background->currentTexture())
     {
         SDL_FRect destination{
             0.0f,
@@ -1544,7 +1653,7 @@ void LuaRuntime::render(
 
         SDL_RenderTexture(
             renderer,
-            scene->second.background,
+            scene->second.background->currentTexture(),
             nullptr,
             &destination
         );
@@ -1557,8 +1666,12 @@ void LuaRuntime::render(
 
         auto type = objectTypes_.find(instance.type);
 
-        if (type == objectTypes_.end() || !type->second.image)
+        if (type == objectTypes_.end() ||
+            !type->second.image ||
+            !type->second.image->currentTexture())
+        {
             continue;
+        }
 
         SDL_FRect destination{
             instance.x,
@@ -1569,7 +1682,7 @@ void LuaRuntime::render(
 
         SDL_RenderTexture(
             renderer,
-            type->second.image,
+            type->second.image->currentTexture(),
             nullptr,
             &destination
         );
@@ -1589,16 +1702,14 @@ bool LuaRuntime::runFile(const std::string& filename)
             << '\n';
 
         lua_pop(state_, 1);
-
         return false;
     }
 
     lua_State* thread = lua_newthread(state_);
-
     if (!thread)
         return false;
 
-    int threadReference = luaL_ref(
+    const int threadReference = luaL_ref(
         state_,
         LUA_REGISTRYINDEX
     );
@@ -1606,23 +1717,25 @@ bool LuaRuntime::runFile(const std::string& filename)
     lua_xmove(state_, thread, 1);
 
     Task task;
-
     task.thread = thread;
     task.threadReference = threadReference;
     task.mainScript = true;
 
     tasks_.push_back(std::move(task));
+    auto iterator = std::prev(tasks_.end());
 
-    if (!resumeTask(tasks_.back(), 0))
+    bool yielded = resumeTask(*iterator);
+    bool succeeded = !iterator->failed;
+
+    if (!yielded)
     {
         luaL_unref(
             state_,
             LUA_REGISTRYINDEX,
-            threadReference
+            iterator->threadReference
         );
-
-        tasks_.pop_back();
+        tasks_.erase(iterator);
     }
 
-    return true;
+    return yielded || succeeded;
 }
