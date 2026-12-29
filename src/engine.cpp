@@ -26,11 +26,9 @@ Engine::~Engine()
 
 bool Engine::initialize()
 {
-    SDL_SetMainReady();
-
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0)
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
     {
-        std::cerr << "Sao-1X: SDL initialization failed: "
+        std::cerr << "Sao-1X: SDL3 initialization failed: "
                   << SDL_GetError() << '\n';
 
         return false;
@@ -38,11 +36,9 @@ bool Engine::initialize()
 
     window_ = SDL_CreateWindow(
         "Sao-1X",
-        SDL_WINDOWPOS_CENTERED,
-        SDL_WINDOWPOS_CENTERED,
         config_.width,
         config_.height,
-        SDL_WINDOW_SHOWN
+        0
     );
 
     if (!window_)
@@ -53,20 +49,13 @@ bool Engine::initialize()
         return false;
     }
 
-    renderer_ = SDL_CreateRenderer(
+    SDL_SetWindowPosition(
         window_,
-        -1,
-        SDL_RENDERER_ACCELERATED
+        SDL_WINDOWPOS_CENTERED,
+        SDL_WINDOWPOS_CENTERED
     );
 
-    if (!renderer_)
-    {
-        renderer_ = SDL_CreateRenderer(
-            window_,
-            -1,
-            SDL_RENDERER_SOFTWARE
-        );
-    }
+    renderer_ = SDL_CreateRenderer(window_, nullptr);
 
     if (!renderer_)
     {
@@ -84,6 +73,8 @@ bool Engine::initialize()
     running_ = true;
 
     std::cout << "Sao-1X initialized successfully.\n";
+    std::cout << "SDL3 initialized successfully.\n";
+
     std::cout << "Resolution: "
               << config_.width << "x"
               << config_.height << '\n';
@@ -100,13 +91,13 @@ void Engine::processEvents()
 
     while (SDL_PollEvent(&event))
     {
-        if (event.type == SDL_QUIT)
+        if (event.type == SDL_EVENT_QUIT)
         {
             running_ = false;
         }
 
-        if (event.type == SDL_KEYDOWN &&
-            event.key.keysym.sym == SDLK_ESCAPE)
+        if (event.type == SDL_EVENT_KEY_DOWN &&
+            event.key.key == SDLK_ESCAPE)
         {
             running_ = false;
         }
@@ -115,7 +106,6 @@ void Engine::processEvents()
 
 void Engine::render()
 {
-    // Temporary M1 background color.
     SDL_SetRenderDrawColor(
         renderer_,
         20,
@@ -125,7 +115,6 @@ void Engine::render()
     );
 
     SDL_RenderClear(renderer_);
-
     SDL_RenderPresent(renderer_);
 }
 
