@@ -1,12 +1,6 @@
 name: Sao-1X Build
 
 on:
-  push:
-    branches:
-      - main
-
-  pull_request:
-
   workflow_dispatch:
     inputs:
       release_tag:
