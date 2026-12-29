@@ -183,7 +183,7 @@ void Engine::render(LuaRuntime& runtime)
 
 int Engine::run(LuaRuntime& runtime)
 {
-    while (running_)
+    while (running_ && runtime.isRunning())
     {
         const Uint64 frameStart =
             SDL_GetPerformanceCounter();
