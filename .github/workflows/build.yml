@@ -64,6 +64,7 @@ jobs:
         run: |
           echo "RELEASE_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
 
+      
       - name: Prepare Release Package
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         shell: msys2 {0}
@@ -71,8 +72,8 @@ jobs:
           mkdir -p dist
 
           cp build/sao1x.exe dist/
-          cp examples/main.lua dist/
 
+          # Collect normal DLL dependencies.
           ldd build/sao1x.exe | awk '
             {
               for (i = 1; i <= NF; i++) {
@@ -82,8 +83,23 @@ jobs:
               }
             }
           ' | sort -u | while read -r dll; do
-            cp "$dll" dist/
+            cp -f "$dll" dist/
           done
+
+          # Include SDL3 runtime.
+          if [ -f /ucrt64/bin/SDL3.dll ]; then
+            cp -f /ucrt64/bin/SDL3.dll dist/
+          else
+            echo "ERROR: SDL3.dll was not found."
+            exit 1
+          fi
+
+          test -f dist/SDL2.dll
+          test -f dist/SDL3.dll
+          test -f dist/lua54.dll || test -f dist/lua5.4.dll
+
+          echo "Release package contents:"
+          ls -lh dist/
 
       - name: Create Release Archive
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
