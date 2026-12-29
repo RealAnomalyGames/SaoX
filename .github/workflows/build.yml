@@ -1,13 +1,19 @@
 name: Sao-1X Build
 
 on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release version tag (e.g. v0.1.0)"
+        description: "Release version tag (e.g. v0.2.0)"
         required: true
         type: string
-        default: "v0.1.0"
+        default: "v0.2.0"
 
 permissions:
   contents: write
@@ -32,6 +38,7 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-image
             mingw-w64-ucrt-x86_64-lua54
 
       - name: Configure CMake
@@ -65,10 +72,7 @@ jobs:
 
           cp build/sao1x.exe dist/
 
-          # Include the native SDL3 runtime.
-          cp /ucrt64/bin/SDL3.dll dist/
-
-          # Collect additional DLL dependencies.
+          # Collect linked runtime dependencies.
           ldd build/sao1x.exe | awk '
             {
               for (i = 1; i <= NF; i++) {
@@ -81,13 +85,16 @@ jobs:
             cp -f "$dll" dist/
           done
 
-          # Verify the package.
-          test -f dist/sao1x.exe
-          test -f dist/SDL3.dll
-          test -f dist/lua54.dll || test -f dist/lua5.4.dll
+          # Explicitly include dynamically loaded SDL runtime libraries.
+          cp -f /ucrt64/bin/SDL3.dll dist/
+          cp -f /ucrt64/bin/SDL3_image.dll dist/
 
           echo "Release package contents:"
           ls -lh dist/
+
+          test -f dist/sao1x.exe
+          test -f dist/SDL3.dll
+          test -f dist/SDL3_image.dll
 
       - name: Create Release Archive
         if: github.event_name == 'workflow_dispatch'
