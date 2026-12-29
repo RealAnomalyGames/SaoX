@@ -25,7 +25,6 @@ int main(int argc, char* argv[])
     {
         std::cerr << "Sao-1X Error: Lua script not found: "
                   << scriptPath.string() << '\n';
-
         return 1;
     }
 
@@ -34,21 +33,15 @@ int main(int argc, char* argv[])
     Engine engine(config);
 
     if (!engine.initialize())
-    {
         return 1;
-    }
 
     LuaRuntime lua(config, engine);
 
     if (!lua.initialize())
-    {
         return 1;
-    }
 
     if (!lua.runFile(scriptPath.string()))
-    {
         return 1;
-    }
 
     std::cout << "Sao-1X: Starting game.\n";
 
