@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <cstdint>
 
 struct ObjectType
 {
@@ -19,12 +20,15 @@ struct ObjectType
 struct ObjectInstance
 {
     std::string type;
+
     float x = 0.0f;
     float y = 0.0f;
     float width = 0.0f;
     float height = 0.0f;
+
     float horizontalDirection = 1.0f;
     float verticalDirection = 1.0f;
+
     bool destroyed = false;
 };
 
@@ -55,16 +59,33 @@ public:
     );
 
 private:
+    struct Task
+    {
+        lua_State* thread = nullptr;
+        int threadReference = LUA_NOREF;
+
+        int waitFrames = 0;
+
+        int callbackReference = LUA_NOREF;
+
+        ObjectInstance* owner = nullptr;
+        ObjectInstance* other = nullptr;
+
+        bool mainScript = false;
+    };
+
     static LuaRuntime* getRuntime(lua_State* state);
 
     static int setWidth(lua_State* state);
     static int setHeight(lua_State* state);
     static int setFramerate(lua_State* state);
+    static int registerGameStart(lua_State* state);
 
     static int createObjectType(lua_State* state);
     static int setObjectImage(lua_State* state);
     static int spawnObject(lua_State* state);
     static int destroyObject(lua_State* state);
+
     static int moveObject(lua_State* state);
     static int moveHorizontal(lua_State* state);
     static int moveVertical(lua_State* state);
@@ -91,6 +112,12 @@ private:
     static int registerSceneEnter(lua_State* state);
 
     static int waitFrames(lua_State* state);
+    static int waitContinuation(
+        lua_State* state,
+        int status,
+        lua_KContext context
+    );
+
     static int endGame(lua_State* state);
 
     void registerGameFunctions();
@@ -98,11 +125,37 @@ private:
     void registerSceneFunctions();
     void registerInputFunctions();
 
+    void registerCallback(
+        std::unordered_map<std::string, int>& callbacks,
+        const std::string& key,
+        int functionIndex,
+        lua_State* source
+    );
+
+    void startTask(
+        int reference,
+        ObjectInstance* owner = nullptr,
+        ObjectInstance* other = nullptr,
+        bool mainScript = false
+    );
+
+    bool resumeTask(Task& task, int argumentCount);
+    bool taskAlreadyRunning(
+        int reference,
+        ObjectInstance* owner,
+        ObjectInstance* other
+    ) const;
+
     void callCallback(int reference);
+
     void callObjectCallback(
         int reference,
-        ObjectInstance* instance
+        ObjectInstance* owner,
+        ObjectInstance* other = nullptr
     );
+
+    void processTasks();
+    void cleanupDestroyedObjects();
 
     void destroyInstance(ObjectInstance* instance);
     void processCollisions();
@@ -113,6 +166,8 @@ private:
     ObjectInstance* findFirstObject(const std::string& type);
 
     SDL_Texture* loadImage(const std::string& path);
+
+    void reportLuaError(lua_State* state, const char* context);
 
     lua_State* state_ = nullptr;
 
@@ -134,11 +189,18 @@ private:
     std::unordered_map<std::string, SDL_Texture*> imageCache_;
 
     std::list<ObjectInstance> objects_;
+    std::list<Task> tasks_;
+
+    std::unordered_map<lua_State*, int> requestedWaitFrames_;
 
     std::string currentScene_;
 
+    int gameStartCallback_ = LUA_NOREF;
+
     int frameCounter_ = 0;
+
     bool running_ = true;
+    bool gameStarted_ = false;
 
     float previousMouseX_ = 0.0f;
     float previousMouseY_ = 0.0f;
