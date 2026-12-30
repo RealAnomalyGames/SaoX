@@ -55,6 +55,8 @@ All callbacks use argument-free function declarations. Sao-1X provides the relev
 
 ## Scenes
 
+NOTE: If you experience an instant window close on your game, it means you do not have an active scene. Games MUST have an active scene.
+
 | Lua Syntax | Description | Parameters | Status |
 |---|---|---|---|
 | `scene.create("MainMenu")` | Registers a new scene. | Scene name | Implemented |
