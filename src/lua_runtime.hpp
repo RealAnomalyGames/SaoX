@@ -3,6 +3,7 @@
 #include "engine.hpp"
 
 #include <SDL3_image/SDL_image.h>
+#include <SDL3_mixer/SDL_mixer.h>
 #include <lua.hpp>
 
 #include <cstdint>
@@ -86,6 +87,11 @@ private:
     static int setHeight(lua_State* state);
     static int setFramerate(lua_State* state);
     static int registerGameStart(lua_State* state);
+    static int setScore(lua_State* state);
+    static int addScore(lua_State* state);
+    static int showHighScores(lua_State* state);
+    static int playAudio(lua_State* state);
+    static int showMessage(lua_State* state);
 
     static int createObjectType(lua_State* state);
     static int setObjectImage(lua_State* state);
@@ -125,6 +131,9 @@ private:
     void registerObjectFunctions();
     void registerSceneFunctions();
     void registerInputFunctions();
+    void registerScoreFunctions();
+    void registerAudioFunctions();
+    void registerMessageFunctions();
 
     void registerCallback(
         std::unordered_map<std::string, int>& callbacks,
@@ -169,9 +178,26 @@ private:
     void setObjectGlobals(lua_State* thread, ObjectInstance* owner, ObjectInstance* other);
     void reportLuaError(lua_State* state, const char* context);
 
+    void loadHighScores();
+    void saveHighScores() const;
+    void renderOverlays(SDL_Renderer* renderer, int width, int height);
+
     lua_State* state_ = nullptr;
     GameConfig& config_;
     Engine& engine_;
+
+    MIX_Mixer* audioMixer_ = nullptr;
+    bool audioInitialized_ = false;
+    std::unordered_map<std::string, MIX_Audio*> audioCache_;
+
+    double currentScore_ = 0.0;
+    std::vector<double> highScores_;
+    bool highScoresLoaded_ = false;
+
+    std::string messageText_;
+    Uint64 messageExpiresAt_ = 0;
+    bool highScoresVisible_ = false;
+    Uint64 highScoresExpiresAt_ = 0;
 
     std::unordered_map<std::string, ObjectType> objectTypes_;
     std::unordered_map<std::string, SceneData> scenes_;
