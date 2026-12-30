@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <cctype>
 #include <iostream>
 #include <iterator>
@@ -50,6 +54,25 @@ LuaRuntime::~LuaRuntime()
         state_ = nullptr;
     }
 
+    for (auto& entry : audioCache_)
+    {
+        if (entry.second)
+            MIX_DestroyAudio(entry.second);
+    }
+    audioCache_.clear();
+
+    if (audioMixer_)
+    {
+        MIX_DestroyMixer(audioMixer_);
+        audioMixer_ = nullptr;
+    }
+
+    if (audioInitialized_)
+    {
+        MIX_Quit();
+        audioInitialized_ = false;
+    }
+
     for (auto& entry : imageCache_)
     {
         for (SDL_Texture* texture : entry.second.frames)
@@ -83,6 +106,31 @@ bool LuaRuntime::initialize()
     registerObjectFunctions();
     registerSceneFunctions();
     registerInputFunctions();
+    registerScoreFunctions();
+    registerAudioFunctions();
+    registerMessageFunctions();
+
+    if (MIX_Init())
+    {
+        audioInitialized_ = true;
+        audioMixer_ = MIX_CreateMixerDevice(
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+            nullptr
+        );
+
+        if (!audioMixer_)
+        {
+            std::cerr
+                << "Sao-1X: Audio is unavailable: "
+                << SDL_GetError() << '\n';
+        }
+    }
+    else
+    {
+        std::cerr
+            << "Sao-1X: SDL3_mixer initialization failed: "
+            << SDL_GetError() << '\n';
+    }
 
     return true;
 }
@@ -180,6 +228,46 @@ void LuaRuntime::registerInputFunctions()
     lua_setglobal(state_, "input");
 }
 
+void LuaRuntime::registerScoreFunctions()
+{
+    lua_newtable(state_);
+
+    auto add = [&](const char* name, lua_CFunction function)
+    {
+        lua_pushlightuserdata(state_, this);
+        lua_pushcclosure(state_, function, 1);
+        lua_setfield(state_, -2, name);
+    };
+
+    add("set", setScore);
+    add("add", addScore);
+    lua_setglobal(state_, "score");
+
+    lua_newtable(state_);
+    lua_pushlightuserdata(state_, this);
+    lua_pushcclosure(state_, showHighScores, 1);
+    lua_setfield(state_, -2, "show");
+    lua_setglobal(state_, "highscore");
+}
+
+void LuaRuntime::registerAudioFunctions()
+{
+    lua_newtable(state_);
+    lua_pushlightuserdata(state_, this);
+    lua_pushcclosure(state_, playAudio, 1);
+    lua_setfield(state_, -2, "play");
+    lua_setglobal(state_, "audio");
+}
+
+void LuaRuntime::registerMessageFunctions()
+{
+    lua_newtable(state_);
+    lua_pushlightuserdata(state_, this);
+    lua_pushcclosure(state_, showMessage, 1);
+    lua_setfield(state_, -2, "show");
+    lua_setglobal(state_, "message");
+}
+
 int LuaRuntime::setWidth(lua_State* state)
 {
     auto* runtime = getRuntime(state);
@@ -254,6 +342,171 @@ int LuaRuntime::registerGameStart(lua_State* state)
     );
 
     return 0;
+}
+
+int LuaRuntime::setScore(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+    const lua_Number value = luaL_checknumber(state, 1);
+
+    if (!std::isfinite(static_cast<double>(value)))
+        return luaL_error(state, "Score must be a finite number.");
+
+    runtime->currentScore_ = static_cast<double>(value);
+    return 0;
+}
+
+int LuaRuntime::addScore(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+    const lua_Number value = luaL_checknumber(state, 1);
+
+    if (!std::isfinite(static_cast<double>(value)))
+        return luaL_error(state, "Score amount must be a finite number.");
+
+    runtime->currentScore_ += static_cast<double>(value);
+    return 0;
+}
+
+int LuaRuntime::showHighScores(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+    runtime->loadHighScores();
+
+    if (runtime->currentScore_ > 0.0)
+    {
+        runtime->highScores_.push_back(runtime->currentScore_);
+        std::sort(
+            runtime->highScores_.begin(),
+            runtime->highScores_.end(),
+            std::greater<double>()
+        );
+
+        if (runtime->highScores_.size() > 10)
+            runtime->highScores_.resize(10);
+
+        runtime->saveHighScores();
+    }
+
+    runtime->messageText_.clear();
+    runtime->highScoresVisible_ = true;
+    runtime->highScoresExpiresAt_ = SDL_GetTicks() + 8000;
+    return 0;
+}
+
+int LuaRuntime::playAudio(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+    const char* path = luaL_checkstring(state, 1);
+
+    if (!runtime->audioMixer_)
+        return luaL_error(state, "Audio playback is unavailable.");
+
+    std::string extension = std::filesystem::path(path).extension().string();
+    std::transform(
+        extension.begin(),
+        extension.end(),
+        extension.begin(),
+        [](unsigned char character)
+        {
+            return static_cast<char>(std::tolower(character));
+        }
+    );
+
+    if (extension != ".wav" && extension != ".mp3" && extension != ".ogg")
+    {
+        return luaL_error(
+            state,
+            "Unsupported audio format. Sao-1X supports WAV, MP3, and OGG."
+        );
+    }
+
+    MIX_Audio* audio = nullptr;
+    auto cached = runtime->audioCache_.find(path);
+
+    if (cached != runtime->audioCache_.end())
+    {
+        audio = cached->second;
+    }
+    else
+    {
+        audio = MIX_LoadAudio(runtime->audioMixer_, path, false);
+        if (!audio)
+        {
+            const std::string error = SDL_GetError();
+            return luaL_error(
+                state,
+                "Could not load audio '%s': %s",
+                path,
+                error.c_str()
+            );
+        }
+
+        runtime->audioCache_.emplace(path, audio);
+    }
+
+    if (!MIX_PlayAudio(runtime->audioMixer_, audio))
+    {
+        const std::string error = SDL_GetError();
+        return luaL_error(
+            state,
+            "Could not play audio '%s': %s",
+            path,
+            error.c_str()
+        );
+    }
+
+    return 0;
+}
+
+int LuaRuntime::showMessage(lua_State* state)
+{
+    auto* runtime = getRuntime(state);
+    const char* message = luaL_checkstring(state, 1);
+
+    runtime->messageText_ = message;
+    runtime->highScoresVisible_ = false;
+    runtime->messageExpiresAt_ = SDL_GetTicks() + 3500;
+    return 0;
+}
+
+void LuaRuntime::loadHighScores()
+{
+    if (highScoresLoaded_)
+        return;
+
+    highScoresLoaded_ = true;
+    std::ifstream input(".sao1x_highscores.dat");
+    double value = 0.0;
+
+    while (input >> value)
+    {
+        if (std::isfinite(value))
+            highScores_.push_back(value);
+    }
+
+    std::sort(
+        highScores_.begin(),
+        highScores_.end(),
+        std::greater<double>()
+    );
+
+    if (highScores_.size() > 10)
+        highScores_.resize(10);
+}
+
+void LuaRuntime::saveHighScores() const
+{
+    std::ofstream output(".sao1x_highscores.dat", std::ios::trunc);
+    if (!output)
+    {
+        std::cerr << "Sao-1X: Could not save the local high-score table.\n";
+        return;
+    }
+
+    output << std::setprecision(17);
+    for (double value : highScores_)
+        output << value << '\n';
 }
 
 ImageAsset* LuaRuntime::loadImage(const std::string& path)
@@ -1634,58 +1887,191 @@ void LuaRuntime::render(
     int height
 )
 {
-    if (currentScene_.empty())
-        return;
-
-    auto scene = scenes_.find(currentScene_);
-
-    if (scene == scenes_.end())
-        return;
-
-    if (scene->second.background && scene->second.background->currentTexture())
+    if (!currentScene_.empty())
     {
-        SDL_FRect destination{
-            0.0f,
-            0.0f,
-            static_cast<float>(width),
-            static_cast<float>(height)
-        };
+        auto scene = scenes_.find(currentScene_);
 
-        SDL_RenderTexture(
-            renderer,
-            scene->second.background->currentTexture(),
-            nullptr,
-            &destination
-        );
+        if (scene != scenes_.end())
+        {
+            if (scene->second.background && scene->second.background->currentTexture())
+            {
+                SDL_FRect destination{
+                    0.0f,
+                    0.0f,
+                    static_cast<float>(width),
+                    static_cast<float>(height)
+                };
+
+                SDL_RenderTexture(
+                    renderer,
+                    scene->second.background->currentTexture(),
+                    nullptr,
+                    &destination
+                );
+            }
+
+            for (const auto& instance : objects_)
+            {
+                if (instance.destroyed)
+                    continue;
+
+                auto type = objectTypes_.find(instance.type);
+
+                if (type == objectTypes_.end() ||
+                    !type->second.image ||
+                    !type->second.image->currentTexture())
+                {
+                    continue;
+                }
+
+                SDL_FRect destination{
+                    instance.x,
+                    instance.y,
+                    instance.width,
+                    instance.height
+                };
+
+                SDL_RenderTexture(
+                    renderer,
+                    type->second.image->currentTexture(),
+                    nullptr,
+                    &destination
+                );
+            }
+        }
     }
 
-    for (const auto& instance : objects_)
+    renderOverlays(renderer, width, height);
+}
+
+void LuaRuntime::renderOverlays(
+    SDL_Renderer* renderer,
+    int width,
+    int height
+)
+{
+    const Uint64 now = SDL_GetTicks();
+
+    auto drawPanel = [&](const SDL_FRect& panel)
     {
-        if (instance.destroyed)
-            continue;
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 220);
+        SDL_RenderFillRect(renderer, &panel);
+        SDL_SetRenderDrawColor(renderer, 220, 220, 220, 255);
+        SDL_RenderRect(renderer, &panel);
+    };
 
-        auto type = objectTypes_.find(instance.type);
+    auto wrapText = [](const std::string& source, std::size_t maxCharacters)
+    {
+        std::vector<std::string> lines;
+        std::istringstream words(source);
+        std::string word;
+        std::string line;
 
-        if (type == objectTypes_.end() ||
-            !type->second.image ||
-            !type->second.image->currentTexture())
+        if (maxCharacters == 0)
+            maxCharacters = 1;
+
+        while (words >> word)
         {
-            continue;
+            if (word.size() > maxCharacters)
+            {
+                if (!line.empty())
+                {
+                    lines.push_back(line);
+                    line.clear();
+                }
+
+                for (std::size_t offset = 0; offset < word.size(); offset += maxCharacters)
+                    lines.push_back(word.substr(offset, maxCharacters));
+                continue;
+            }
+
+            if (line.empty())
+                line = word;
+            else if (line.size() + 1 + word.size() <= maxCharacters)
+                line += " " + word;
+            else
+            {
+                lines.push_back(line);
+                line = word;
+            }
         }
 
-        SDL_FRect destination{
-            instance.x,
-            instance.y,
-            instance.width,
-            instance.height
+        if (!line.empty())
+            lines.push_back(line);
+        if (lines.empty())
+            lines.emplace_back();
+        return lines;
+    };
+
+    if (highScoresVisible_ && now < highScoresExpiresAt_)
+    {
+        const float panelWidth = static_cast<float>(std::min(420, std::max(220, width - 32)));
+        const float panelHeight = 224.0f;
+        SDL_FRect panel{
+            (static_cast<float>(width) - panelWidth) * 0.5f,
+            (static_cast<float>(height) - panelHeight) * 0.5f,
+            panelWidth,
+            panelHeight
         };
 
-        SDL_RenderTexture(
-            renderer,
-            type->second.image->currentTexture(),
-            nullptr,
-            &destination
+        drawPanel(panel);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+        SDL_RenderDebugText(renderer, panel.x + 16.0f, panel.y + 16.0f, "HIGH SCORES");
+        SDL_SetRenderDrawColor(renderer, 210, 210, 210, 255);
+
+        if (highScores_.empty())
+        {
+            SDL_RenderDebugText(renderer, panel.x + 16.0f, panel.y + 44.0f, "No scores recorded yet.");
+        }
+        else
+        {
+            const std::size_t count = std::min<std::size_t>(10, highScores_.size());
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                std::ostringstream line;
+                line << (index + 1) << ".  " << std::setprecision(12) << highScores_[index];
+                SDL_RenderDebugText(
+                    renderer,
+                    panel.x + 16.0f,
+                    panel.y + 42.0f + static_cast<float>(index) * 16.0f,
+                    line.str().c_str()
+                );
+            }
+        }
+
+        SDL_RenderDebugText(renderer, panel.x + 16.0f, panel.y + panelHeight - 20.0f, "LOCAL HIGH-SCORE TABLE");
+    }
+    else if (!messageText_.empty() && now < messageExpiresAt_)
+    {
+        const float panelWidth = static_cast<float>(std::min(620, std::max(220, width - 32)));
+        const std::size_t maxCharacters = static_cast<std::size_t>(std::max(12.0f, (panelWidth - 40.0f) / 8.0f));
+        const auto lines = wrapText(messageText_, maxCharacters);
+        const float panelHeight = std::min(
+            static_cast<float>(height - 24),
+            64.0f + static_cast<float>(lines.size()) * 14.0f
         );
+
+        SDL_FRect panel{
+            (static_cast<float>(width) - panelWidth) * 0.5f,
+            (static_cast<float>(height) - panelHeight) * 0.5f,
+            panelWidth,
+            panelHeight
+        };
+
+        drawPanel(panel);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+        SDL_RenderDebugText(renderer, panel.x + 16.0f, panel.y + 16.0f, "MESSAGE");
+        SDL_SetRenderDrawColor(renderer, 225, 225, 225, 255);
+
+        for (std::size_t index = 0; index < lines.size(); ++index)
+        {
+            SDL_RenderDebugText(
+                renderer,
+                panel.x + 16.0f,
+                panel.y + 40.0f + static_cast<float>(index) * 14.0f,
+                lines[index].c_str()
+            );
+        }
     }
 }
 
