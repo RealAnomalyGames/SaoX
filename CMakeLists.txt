@@ -14,6 +14,7 @@ find_package(PkgConfig REQUIRED)
 
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image)
+pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer)
 pkg_check_modules(LUA54 REQUIRED IMPORTED_TARGET lua5.4)
 
 add_executable(sao1x
@@ -29,6 +30,7 @@ target_include_directories(sao1x PRIVATE
 target_link_libraries(sao1x PRIVATE
     PkgConfig::SDL3
     PkgConfig::SDL3_IMAGE
+    PkgConfig::SDL3_MIXER
     PkgConfig::LUA54
 )
 
@@ -48,5 +50,6 @@ message(STATUS "Configuring Sao-1X")
 message(STATUS "C++ Standard: C++17")
 message(STATUS "SDL: 3")
 message(STATUS "SDL3_image: enabled")
+message(STATUS "SDL3_mixer: enabled")
 message(STATUS "Lua: 5.4")
 message(STATUS "Platform: Windows x64")
