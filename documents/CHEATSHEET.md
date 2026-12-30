@@ -66,21 +66,21 @@ All callbacks use argument-free function declarations. Sao-1X provides the relev
 
 | Lua Syntax | Description | Parameters | Status |
 |---|---|---|---|
-| `score.set(1000)` | Sets the current game score. | Score: number | Planned |
-| `score.add(10)` | Adds points to the current game score. | Points: number | Planned |
-| `highscore.show()` | Displays the high score. | None | Planned |
+| `score.set(1000)` | Sets the current game score. | Score: number | Implemented |
+| `score.add(10)` | Adds points to the current game score. | Points: number | Implemented |
+| `highscore.show()` | Displays the high score. | None | Implemented |
 
 ## Audio
 
 | Lua Syntax | Description | Parameters | Status |
 |---|---|---|---|
-| `audio.play("assets/explosion.wav")` | Plays an audio file. | Audio file path | Planned |
+| `audio.play("assets/explosion.wav")` | Plays an audio file. | Audio file path | Implemented |
 
 ## Messages
 
 | Lua Syntax | Description | Parameters | Status |
 |---|---|---|---|
-| `message.show("Welcome to the game!")` | Displays a message to the player. | Message text | Planned |
+| `message.show("Welcome to the game!")` | Displays a message to the player. | Message text | Implemented |
 
 ## Object Reference Notes
 
@@ -93,4 +93,10 @@ All callbacks use argument-free function declarations. Sao-1X provides the relev
 ## Image Formats
 
 - PNG
-- GIF (currently loaded as a static image)
+- GIF
+
+## Audio Formats
+
+- WAV
+- MP3
+- OGG
