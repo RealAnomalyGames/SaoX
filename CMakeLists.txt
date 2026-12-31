@@ -23,6 +23,12 @@ add_executable(sao1x
     src/lua_runtime.cpp
 )
 
+if(WIN32)
+    set_target_properties(sao1x PROPERTIES
+        WIN32_EXECUTABLE FALSE
+    )
+endif()
+
 target_include_directories(sao1x PRIVATE
     src
 )
