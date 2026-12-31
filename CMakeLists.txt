@@ -23,6 +23,12 @@ add_executable(sao1x
     src/lua_runtime.cpp
 )
 
+if(MINGW)
+    target_link_options(sao1x PRIVATE
+        -mconsole
+    )
+endif()
+
 if(WIN32)
     set_target_properties(sao1x PROPERTIES
         WIN32_EXECUTABLE FALSE
