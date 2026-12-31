@@ -429,7 +429,7 @@ namespace
         std::cout << "Output: " << outputDirectory.string() << "\n\n";
 
         copyFile(
-            frameworkExecutable,
+            gamePlayerExecutable,
             outputDirectory / (gameName + ".exe")
         );
 
