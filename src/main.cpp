@@ -16,7 +16,7 @@
 #endif
 
 #ifndef SAO1X_VERSION
-#define SAO1X_VERSION "0.4.0"
+#define SAO1X_VERSION "1.0.0"
 #endif
 
 namespace
