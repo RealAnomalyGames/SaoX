@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release version tag (e.g. v0.2.0)"
+        description: "Release version tag (e.g. v0.4.0)"
         required: true
         type: string
-        default: "v0.2.0"
+        default: "v0.4.0"
 
 permissions:
   contents: write
@@ -47,7 +47,6 @@ jobs:
           cmake --build build --parallel
 
       - name: Determine Release Tag
-        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.release_tag }}
@@ -60,7 +59,6 @@ jobs:
           echo "RELEASE_TAG=$INPUT_TAG" >> "$GITHUB_ENV"
 
       - name: Prepare Release Package
-        if: github.event_name == 'workflow_dispatch'
         shell: msys2 {0}
         run: |
           mkdir -p dist
@@ -80,9 +78,10 @@ jobs:
             cp -f "$dll" dist/
           done
 
-          # Explicitly include dynamically loaded SDL runtime libraries.
+          # Include dynamically loaded SDL libraries.
           cp -f /ucrt64/bin/SDL3.dll dist/
           cp -f /ucrt64/bin/SDL3_image.dll dist/
+          cp -f /ucrt64/bin/SDL3_mixer.dll dist/
 
           echo "Release package contents:"
           ls -lh dist/
@@ -90,9 +89,9 @@ jobs:
           test -f dist/sao1x.exe
           test -f dist/SDL3.dll
           test -f dist/SDL3_image.dll
+          test -f dist/SDL3_mixer.dll
 
       - name: Create Release Archive
-        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           Compress-Archive `
@@ -101,7 +100,6 @@ jobs:
             -Force
 
       - name: Publish GitHub Release
-        if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
