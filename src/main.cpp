@@ -398,6 +398,18 @@ namespace
         const fs::path executableDirectory =
             frameworkExecutable.parent_path();
 
+        const fs::path gamePlayerExecutable =
+            executableDirectory / "sao1x-player.exe";
+
+        if (!fs::exists(gamePlayerExecutable) ||
+            !fs::is_regular_file(gamePlayerExecutable))
+        {
+            throw std::runtime_error(
+                "The Sao-1X game player executable is missing: " +
+                gamePlayerExecutable.string()
+            );
+        }
+
         std::error_code error;
 
         fs::create_directories(outputDirectory, error);
