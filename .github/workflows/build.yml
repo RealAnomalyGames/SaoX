@@ -46,6 +46,15 @@ jobs:
         run: |
           cmake --build build --parallel
 
+      - name: Verify Console Subsystem
+        shell: msys2 {0}
+        run: |
+          objdump -p build/sao1x.exe | grep "Subsystem"
+          objdump -p build/sao1x.exe | grep -q "Windows CUI" || {
+            echo "ERROR: Sao-1X was not built with the console subsystem."
+            exit 1
+          }
+
       - name: Determine Release Tag
         shell: bash
         env:
