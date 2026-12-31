@@ -73,6 +73,7 @@ jobs:
           mkdir -p dist
 
           cp build/sao1x.exe dist/
+          cp build/sao1x-player.exe dist/
 
           # Collect linked runtime dependencies.
           ldd build/sao1x.exe | awk '
