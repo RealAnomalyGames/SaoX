@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(Sao1X
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Sao-1X Game Development Framework"
     LANGUAGES CXX
 )
@@ -34,6 +34,10 @@ target_link_libraries(sao1x PRIVATE
     PkgConfig::LUA54
 )
 
+target_compile_definitions(sao1x PRIVATE
+    SAO1X_VERSION="${PROJECT_VERSION}"
+)
+
 if(MINGW)
     target_compile_options(sao1x PRIVATE
         -Wall
@@ -47,9 +51,10 @@ set_target_properties(sao1x PROPERTIES
 )
 
 message(STATUS "Configuring Sao-1X")
+message(STATUS "Version: ${PROJECT_VERSION}")
 message(STATUS "C++ Standard: C++17")
 message(STATUS "SDL: 3")
 message(STATUS "SDL3_image: enabled")
 message(STATUS "SDL3_mixer: enabled")
 message(STATUS "Lua: 5.4")
-message(STATUS "Platform: Windows x64")
+message(STATUS "Export target: Windows 64-bit Modern")
