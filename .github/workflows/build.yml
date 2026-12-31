@@ -97,6 +97,7 @@ jobs:
           ls -lh dist/
 
           test -f dist/sao1x.exe
+          test -f dist/sao1x-player.exe
           test -f dist/SDL3.dll
           test -f dist/SDL3_image.dll
           test -f dist/SDL3_mixer.dll
